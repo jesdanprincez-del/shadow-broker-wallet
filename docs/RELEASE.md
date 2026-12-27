@@ -48,7 +48,7 @@ In the repository: **Settings → Secrets and variables → Actions → New repo
 | `ANDROID_KEYSTORE_PASSWORD` | keystore password |
 | `ANDROID_KEY_ALIAS` | `shadow-broker` |
 | `ANDROID_KEY_PASSWORD` | key password |
-| `ANDROID_CERT_SHA256` *(optional, recommended)* | the APK signing certificate SHA-256 from `apksigner verify --print-certs` (available after the first verified build) |
+| `ANDROID_CERT_SHA256` *(optional, recommended)* | the APK signing certificate SHA-256 from `apksigner verify --print-certs`, e.g. `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb659e790641beeb` (colons/dashes/case are normalised) |
 
 Paste secrets directly into the GitHub UI or pipe via stdin; avoid leaving
 them in shell history or files inside the repo.
@@ -144,14 +144,17 @@ The workflow `.github/workflows/android-release.yml`:
 1. Fails early if any of the four signing secrets is missing, or the tag is not
    `v<semver>`.
 2. Runs `npm ci`, typecheck, lint and Jest.
-3. Sets up JDK 21 and Android SDK, installs platform 37, build-tools 37.0.0 and
-   NDK 28.2.13676358.
+3. Sets up JDK 17 (the Java toolchain the React Native Gradle plugin compiles
+   with) and JDK 21 (Gradle runtime, with Gradle cache), points Gradle at the
+   JDK 17 toolchain in `~/.gradle/gradle.properties`, installs the Android SDK,
+   platform `android-37.0`, build-tools 37.0.0 and NDK 28.2.13676358.
 4. Decodes `ANDROID_KEYSTORE_BASE64` to `$RUNNER_TEMP/release.keystore`
    (outside the checkout), builds `:app:assembleRelease` with
    `SBW_RELEASE_*` env vars.
 5. Copies the APK to `SHADOW-BROKER-WALLET.apk`, writes
    `SHADOW-BROKER-WALLET.apk.sha256`, checks the signature and compares the
-   certificate SHA-256 with `ANDROID_CERT_SHA256` when that secret is set.
+   certificate SHA-256 with `ANDROID_CERT_SHA256` when that secret is set
+   (case-insensitive; colons/dashes and plain hex are both accepted).
 6. Deletes the temporary keystore in an `if: always()` step.
 7. Creates or updates the GitHub Release for the tag with both assets and
    auto-generated notes (APK size, certificate fingerprint, install warning),

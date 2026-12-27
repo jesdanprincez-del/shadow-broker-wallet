@@ -33,7 +33,7 @@ jobs:
   release-apk:
     name: Build signed release APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       NODE_VERSION: '22'
@@ -85,19 +85,38 @@ jobs:
           npm run lint
           npm test -- --ci --runInBand
 
-      - name: Set up JDK
+      - name: Set up JDK 17 (Gradle Java toolchain used by the React Native plugin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          architecture: x64
+
+      - name: Set up JDK 21 (Gradle runtime)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
+
+      - name: Configure Gradle Java toolchains
+        run: |
+          set -euo pipefail
+          JDK17="${JAVA_HOME_17_X64:-}"
+          if [ -z "$JDK17" ] || [ ! -x "$JDK17/bin/java" ]; then
+            echo "::error::JDK 17 toolchain path was not exported by setup-java (JAVA_HOME_17_X64='$JDK17')."
+            exit 1
+          fi
+          mkdir -p "$HOME/.gradle"
+          printf 'org.gradle.java.installations.paths=%s\norg.gradle.java.installations.auto-download=false\n' "$JDK17" >> "$HOME/.gradle/gradle.properties"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install Android platform, build-tools and NDK
         run: |
-          sdkmanager --install "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK" "platform-tools" > /dev/null
           yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK" "platform-tools" > /dev/null
 
       - name: Decode release keystore (temporary, outside the repo)
         env:
@@ -124,12 +143,15 @@ jobs:
           echo "APK_PATH=$RUNNER_TEMP/SHADOW-BROKER-WALLET.apk" >> "$GITHUB_ENV"
 
       - name: Verify APK signature and fingerprint
+        env:
+          ANDROID_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
         run: |
           set -euo pipefail
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)"
           "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
-          CERT_SHA256="$("$APKSIGNER" verify --print-certs "$APK_PATH" | grep -m1 'SHA-256 digest' | sed 's/.*: //')"
-          if [ -n "${ANDROID_CERT_SHA256:-}" ] && [ "$CERT_SHA256" != "$ANDROID_CERT_SHA256" ]; then
+          CERT_SHA256="$(printf '%s' "$("$APKSIGNER" verify --print-certs "$APK_PATH" | grep -m1 'SHA-256 digest' | sed 's/.*: //')" | tr 'A-Z' 'a-z')"
+          EXPECTED_SHA256="$(printf '%s' "${ANDROID_CERT_SHA256:-}" | tr -d ':' | tr 'A-Z' 'a-z')"
+          if [ -n "$EXPECTED_SHA256" ] && [ "$CERT_SHA256" != "$EXPECTED_SHA256" ]; then
             echo "::error::APK was signed with an unexpected certificate ($CERT_SHA256). Refusing to publish."
             exit 1
           fi
@@ -160,7 +182,7 @@ jobs:
           sha256sum -c SHADOW-BROKER-WALLET.apk.sha256
           \`\`\`
 
-          > **Security notice:** This is a v1.0.0 self-custody wallet that has not yet undergone an independent security audit.
+          > **Security notice:** This is a v$VERSION_NAME self-custody wallet that has not yet undergone an independent security audit.
           > Start on BNB Smart Chain **testnet** (chain 97) with small amounts. Never install an APK from a link you do not trust,
           > and verify the certificate fingerprint above matches previous releases.
           > Your recovery phrase never leaves your device and is never needed by anyone to "unlock" or "upgrade" a wallet.
