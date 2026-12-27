@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 640 640">
+    
+  <defs>
+    <linearGradient id="lshield" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1E2E44"/>
+      <stop offset="0.55" stop-color="#0D141F"/>
+      <stop offset="1" stop-color="#05080D"/>
+    </linearGradient>
+    <linearGradient id="lgold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FBE3A3"/>
+      <stop offset="0.5" stop-color="#E8B44A"/>
+      <stop offset="1" stop-color="#B47B1E"/>
+    </linearGradient>
+    <linearGradient id="lsteel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.55" stop-color="#E9EFF7"/>
+      <stop offset="1" stop-color="#A9B8CC"/>
+    </linearGradient>
+    <clipPath id="lclip"><path d="M256 40 L426 94 C436 97 442 105 442 116 V284 C442 378 366 444 262 478 C258 479 254 479 250 478 C146 444 70 378 70 284 V116 C70 105 76 97 86 94 Z"/></clipPath>
+  </defs>
+    <g transform="translate(320 250) scale(0.72) translate(-256 -256)">
+  
+  <defs>
+    <linearGradient id="l2shield" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1E2E44"/>
+      <stop offset="0.55" stop-color="#0D141F"/>
+      <stop offset="1" stop-color="#05080D"/>
+    </linearGradient>
+    <linearGradient id="l2gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FBE3A3"/>
+      <stop offset="0.5" stop-color="#E8B44A"/>
+      <stop offset="1" stop-color="#B47B1E"/>
+    </linearGradient>
+    <linearGradient id="l2steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.55" stop-color="#E9EFF7"/>
+      <stop offset="1" stop-color="#A9B8CC"/>
+    </linearGradient>
+    <clipPath id="l2clip"><path d="M256 40 L426 94 C436 97 442 105 442 116 V284 C442 378 366 444 262 478 C258 479 254 479 250 478 C146 444 70 378 70 284 V116 C70 105 76 97 86 94 Z"/></clipPath>
+  </defs>
+  <g>
+    <path d="M256 40 L426 94 C436 97 442 105 442 116 V284 C442 378 366 444 262 478 C258 479 254 479 250 478 C146 444 70 378 70 284 V116 C70 105 76 97 86 94 Z" fill="url(#l2shield)" stroke="url(#l2gold)" stroke-width="10" stroke-linejoin="round"/>
+    <path d="M256 76 L400 121 C405 123 408 127 408 133 V282 C408 360 344 416 256 446 C168 416 104 360 104 282 V133 C104 127 107 123 112 121 Z" fill="none" stroke="#E8B44A" stroke-opacity="0.28" stroke-width="3"/>
+    <path d="M330 404 L392 342" stroke="url(#l2gold)" stroke-width="8" stroke-linecap="round" opacity="0.9" clip-path="url(#l2clip)"/>
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M352 168 C334 130 296 108 252 108 C188 108 140 146 140 198 C140 244 178 266 238 280 L272 288 C314 298 348 312 348 354 C348 398 306 428 250 428 C198 428 158 408 130 374" stroke="url(#l2gold)" stroke-width="56" opacity="0.55" transform="translate(6 8)"/>
+      <path d="M352 168 C334 130 296 108 252 108 C188 108 140 146 140 198 C140 244 178 266 238 280 L272 288 C314 298 348 312 348 354 C348 398 306 428 250 428 C198 428 158 408 130 374" stroke="url(#l2steel)" stroke-width="52" />
+    </g>
+  </g></g>
+    <text x="320" y="520" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="42" letter-spacing="10" fill="#F3F6FA">SHADOW BROKER</text>
+    
+  </svg>
