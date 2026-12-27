@@ -65,7 +65,7 @@ Fiat estimates use [DefiLlama](https://coins.llama.fi) (`coingecko:binancecoin` 
 
 Prerequisites:
 
-- Node.js 20.19.4+ (Node 22 recommended; CI uses Node 22)
+- Node.js 22.11.0+ (CI uses Node 22)
 - JDK 21 (Gradle runs on JDK 21 and compiles with a JDK 17 toolchain)
 - Android SDK with platform `android-37.0`, build-tools `37.0.0`, NDK `28.2.13676358`, and `ANDROID_HOME` set
 - A physical Android device or emulator (API 24+)
@@ -248,6 +248,7 @@ src/theme/                  dark/light palettes and typography
 android/                    native Android project (package com.shadowbroker.wallet)
 assets/                     brand assets, launcher icons, splash
 scripts/generate-assets.mjs regenerates PNGs from SVG sources
+scripts/patch-deps.mjs      postinstall: aligns react-native-camera-kit compileSdk with the app
 .github/workflows/          Android release workflow
 docs/                       security, backup, release docs and font licences
 ```

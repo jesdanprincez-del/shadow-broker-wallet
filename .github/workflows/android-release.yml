@@ -38,7 +38,7 @@ jobs:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       NODE_VERSION: '22'
       JAVA_VERSION: '21'
-      ANDROID_PLATFORM: 'android-37.0'
+      ANDROID_PLATFORM: 'platforms;android-37.0'
       ANDROID_BUILD_TOOLS: '37.0.0'
       ANDROID_NDK: '28.2.13676358'
 

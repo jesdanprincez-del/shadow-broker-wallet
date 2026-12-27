@@ -5,6 +5,7 @@
   "scripts": {
     "android": "react-native run-android",
     "start": "react-native start",
+    "postinstall": "node scripts/patch-deps.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "jest",
@@ -50,7 +51,7 @@
     "typescript": "^6.0.3"
   },
   "engines": {
-    "node": ">=20.19.4"
+    "node": ">=22.11.0"
   },
   "description": "Self-custody BNB Smart Chain wallet for Android",
   "license": "UNLICENSED"
