@@ -10,6 +10,7 @@ export const STORAGE_KEYS = {
   VAULT_META: 'sbw.vault.meta.v1',
   SETTINGS: 'sbw.settings.v1',
   ACTIVITY: 'sbw.activity.v1',
+  LOGO_CACHE: 'sbw.tokenlogos.v1',
 } as const;
 
 export async function readJson<T>(key: string, fallback: T): Promise<T> {

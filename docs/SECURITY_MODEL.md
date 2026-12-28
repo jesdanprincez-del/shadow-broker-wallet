@@ -1,4 +1,4 @@
-# Security Model — SHADOWLYNX WALLET v1.1.0
+# Security Model — SHADOWLYNX WALLET v1.2.0
 
 This document describes how the wallet protects secrets, what it defends
 against, and where the limits are. It is written for users and reviewers. It is
@@ -14,7 +14,7 @@ not a substitute for an independent audit — none has been performed.
 | Keystore pepper (256-bit) | High (with PIN mode) | Android Keystore via `react-native-keychain` (`com.shadowbroker.wallet.pepper`) |
 | HD account private keys | Critical | Derived in memory from the mnemonic only when signing; never persisted |
 | Imported private keys | Critical | Inside the AES-256-GCM encrypted vault (schema v2); decrypted in memory only to sign or after re-authentication to reveal |
-| Account labels, settings, activity | Low / privacy | AsyncStorage, plaintext |
+| Account labels, settings, activity, private custom logo URLs | Low / privacy | AsyncStorage, plaintext (never secrets); custom logo URLs reveal only a chosen image host to that host |
 | Signing keystore (release builds) | Critical for distribution | Outside the repo / GitHub Actions secrets only |
 
 ## 2. Generation and randomness
@@ -37,7 +37,7 @@ not a substitute for an independent audit — none has been performed.
   (`shadow-broker-wallet:vault:v1`, `shadow-broker-wallet:dek-wrap:v1`), so a
   ciphertext cannot be replayed in another context.
 - **Stored in AsyncStorage:**
-  - `sbw.vault.v1` — `{ iv, data }` of the encrypted vault JSON. v1.1.0 uses
+  - `sbw.vault.v1` — `{ iv, data }` of the encrypted vault JSON. v1.1.0+ uses
     schema v2: `{ version: 2, mnemonic | null, accounts: [{ id, kind, label,
     index? , privateKey? }], activeAccountId, walletName, createdAt, wordCount }`.
     Imported private keys exist only inside this ciphertext. The storage key and
@@ -85,7 +85,7 @@ not a substitute for an independent audit — none has been performed.
    as `WRONG_PIN`. The PIN is never stored or compared directly.
 5. Changing the PIN re-wraps the same DEK; the vault ciphertext is not
    re-encrypted. Switching between modes also keeps the same vault and DEK.
-6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.1.0:
+6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.2.0:
    online guessing on the device is limited only by PBKDF2 cost and by the
    attacker needing the Keystore pepper (which on a non-compromised device
    cannot be extracted). This is a known limitation; see § 7.
@@ -145,6 +145,24 @@ Keychain entries.
 - No backend, no analytics, no crash reporting, no remote config.
 - Price data (mainnet only) comes from DefiLlama and open.er-api.com and is
   display-only; it never feeds transaction math.
+- **Coin logos are optional remote images.** BEP-20 has no standard on-chain
+  logo function, so automatic logos are resolved by exact contract address from
+  the public PancakeSwap token list and Trust Wallet assets (never by symbol),
+  cached as a public URL map for 24 h, and rendered only when **Load real coin
+  logos** is on. Unavailable/failed images fall back to locally drawn monogram
+  badges. Logo bytes are decoded by Android's image pipeline; logo URLs are never
+  executed as scripts.
+- **Custom logo URLs are device-local and https-only.** The URL validator rejects
+  `http://`, `data:`, `javascript:`, credentials in the URL, whitespace/control
+  characters and overlong strings; values are sanitized again when settings load.
+  A custom URL is stored only in local settings, takes priority over automatic
+  logos, is never uploaded, and loads only when that token is shown. It reveals
+  the user's IP to the chosen host (and a logo URL itself can be a tracking
+  pixel); removing it clears it from settings.
+- **Network privacy trade-off:** automatic and custom logo fetching contacts
+  third-party hosts, which see the device IP and requested contract/image path.
+  Turning off Load real coin logos stops automatic registry/image requests;
+  wallet addresses, balances, keys, PIN and vault data are never sent.
 - A malicious RPC endpoint can lie about balances, gas price or simulate call
   results, or censor transactions. The app mitigates this by cross-checking the
   chain ID and rotating across independent providers, but cannot fully detect a
@@ -159,15 +177,17 @@ Keychain entries.
 | Malware on a non-rooted device | App sandbox, `FLAG_SECURE`, Keystore-bound keys | Accessibility services / screen readers could observe an unlocked screen; overlay attacks |
 | Rooted / compromised device | None — the OS is untrusted | All bets off; Keystore may be bypassed |
 | Offline brute force of PIN after extracting app data | PBKDF2 150k + 256-bit Keystore pepper (must also be extracted) | On rooted devices or with a hardware extract, a 6-digit PIN (10^6 space) is weak; use device-auth mode or a strong device lock |
-| Online PIN brute force in the app UI | None in v1.1.0 (no rate limit) | Should be added; keep device-auth mode |
+| Online PIN brute force in the app UI | None in v1.2.0 (no rate limit) | Should be added; keep device-auth mode |
 | Malicious RPC node | Multi-endpoint failover, chain-ID check, on-chain swap verification, `minOut` | Censorship, stale balances, misleading fee estimates |
 | Phishing / address swap | EIP-55 checksum validation, confirmation sheet, QR parsing limited to addresses | User error / clipboard malware |
 | Supply-chain (npm dependency) | Pinned versions in `package-lock.json`, tests with mocked natives | 5 known npm audit advisories reported at build time; not yet triaged |
 | Build/release compromise | Keystore never committed; CI secrets; APK + SHA-256 published; optional certificate fingerprint pin in workflow | GitHub account / secret compromise |
 | Recovery phrase / private key disclosure | Never logged or sent; reveal requires re-auth; screenshots blocked; imported keys live only in the encrypted vault | User copying a phrase or key into an insecure place, or losing an offline private-key backup |
 | Imported key pasted into the app | Validated locally, never logged, encrypted before leaving memory; field masked by default and cleared on close/success | Clipboard history or a compromised keyboard / OS can observe pasted secrets |
+| Malicious or misleading token logo / custom logo URL | Logos matched strictly by exact contract address, not symbol; custom URL validated as https-only, stored locally, optional, fallback to monogram; remote images treated as untrusted | A copycat token contract can still set its own name/symbol/logo appearance; verify contract addresses before interacting |
+| Logo-host tracking / IP disclosure | Automatic logo loading can be disabled (monogram fallback); no wallet data is sent in logo requests; custom URL is opt-in per token | Third-party hosts and custom-URL hosts still see IP and request path when loading |
 
-## 8. Out of scope for v1.1.0
+## 8. Out of scope for v1.2.0
 
 - iOS.
 - Secure enclave attestation / anti-tamper / root detection.
@@ -179,7 +199,7 @@ Keychain entries.
 
 ## 9. Verification quick reference
 
-- Tests: `npm test -- --runInBand` (101 tests across 8 suites at v1.1.0;
+- Tests: `npm test -- --runInBand` (118 tests across 10 suites at v1.2.0;
   mocks only, no network, public BIP-39 / private-key test vectors).
 - Type-check and lint: `npm run typecheck && npm run lint`.
 - Release signature: `apksigner verify --print-certs SHADOWLYNX-WALLET.apk`.

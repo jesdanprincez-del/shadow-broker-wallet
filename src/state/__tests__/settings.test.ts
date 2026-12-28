@@ -1,10 +1,15 @@
-import { DEFAULT_SETTINGS, normalizeSettings } from '../SettingsContext';
+import { cleanLogoUrls, DEFAULT_SETTINGS, normalizeSettings } from '../SettingsContext';
 
-describe('appearance settings', () => {
-  it('defaults to dark mode', () => {
+describe('appearance, logo and dashboard settings', () => {
+  it('defaults to dark mode, automatic coin logos and the original designs', () => {
     expect(DEFAULT_SETTINGS.appearance).toBe('dark');
     expect(normalizeSettings(null).appearance).toBe('dark');
     expect(normalizeSettings({}).appearance).toBe('dark');
+    expect(DEFAULT_SETTINGS.logoStyle).toBe('circle');
+    expect(DEFAULT_SETTINGS.showCoinLogos).toBe(true);
+    expect(DEFAULT_SETTINGS.logoUrls).toEqual({});
+    expect(DEFAULT_SETTINGS.palette).toBe('gold');
+    expect(DEFAULT_SETTINGS.dashboardDesign).toBe('classic');
   });
 
   it('preserves explicit system, light and dark choices', () => {
@@ -13,7 +18,45 @@ describe('appearance settings', () => {
     expect(normalizeSettings({ appearance: 'system' }).appearance).toBe('system');
   });
 
-  it('falls back to dark for an invalid appearance value', () => {
+  it('falls back for invalid appearance, logo style, palette and dashboard design values', () => {
     expect(normalizeSettings({ appearance: 'neon' as never }).appearance).toBe('dark');
+    expect(normalizeSettings({ logoStyle: 'hexagon' as never }).logoStyle).toBe('circle');
+    expect(normalizeSettings({ palette: 'neon' as never }).palette).toBe('gold');
+    expect(normalizeSettings({ dashboardDesign: 'holo' as never }).dashboardDesign).toBe('classic');
+  });
+
+  it('accepts every supported logo style, palette and dashboard design', () => {
+    for (const logoStyle of ['circle', 'rounded', 'squircle', 'ring', 'glass'] as const) {
+      expect(normalizeSettings({ logoStyle }).logoStyle).toBe(logoStyle);
+    }
+    for (const palette of ['gold', 'ocean', 'violet', 'emerald', 'sunset', 'mono'] as const) {
+      expect(normalizeSettings({ palette }).palette).toBe(palette);
+    }
+    for (const dashboardDesign of ['classic', 'aurora', 'grid', 'minimal'] as const) {
+      expect(normalizeSettings({ dashboardDesign }).dashboardDesign).toBe(dashboardDesign);
+    }
+  });
+
+  it('persists logo loading only as a boolean and defaults invalid values to on', () => {
+    expect(normalizeSettings({ showCoinLogos: false }).showCoinLogos).toBe(false);
+    expect(normalizeSettings({ showCoinLogos: true }).showCoinLogos).toBe(true);
+    expect(normalizeSettings({ showCoinLogos: 'yes' as never }).showCoinLogos).toBe(true);
+  });
+
+  it('keeps only valid https private logo URLs and normalizes token keys', () => {
+    expect(
+      cleanLogoUrls({
+        '56:0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82': 'https://example.com/cake.png',
+        '56:0xDEADBEEF': 'http://insecure.example/x.png',
+        '97:0xabc': 'javascript:alert(1)',
+        bad: 'https://example.com/x.png',
+        '56:0x123': 42,
+      }),
+    ).toEqual({
+      '56:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82': 'https://example.com/cake.png',
+    });
+    expect(cleanLogoUrls(null)).toEqual({});
+    expect(cleanLogoUrls({})).toEqual({});
+    expect(normalizeSettings({ logoUrls: { '56:0xdead': 'ftp://x/y.png' } as never }).logoUrls).toEqual({});
   });
 });

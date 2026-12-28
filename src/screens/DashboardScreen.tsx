@@ -23,26 +23,63 @@ import { Icon, IconName } from '../components/Icon';
 import { TokenIcon } from '../components/TokenIcon';
 import { NetworkBadge, TestnetRibbon } from '../components/NetworkBadge';
 import { Button, Pill, SheetModal } from '../components/ui';
-import { fonts, radius } from '../theme';
+import { fonts, radius, type DashboardDesign, type ThemeColors } from '../theme';
 import { keyOf, type Token } from '../core/tokens';
 import { formatTokenAmount, formatFiat } from '../core/precision';
 import { shortAddress } from '../core/validation';
 import { addressColor } from '../core/format';
 
-function HeroBackdrop() {
+function HeroBackdrop({ design, colors }: { design: DashboardDesign; colors: ThemeColors }) {
+  if (design === 'minimal') {
+    return null;
+  }
+  const aurora = design === 'aurora';
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <View style={styles.heroOrbA} />
-      <View style={styles.heroOrbB} />
-      <View style={styles.heroMark}>
-        <LogoMark size={168} />
-      </View>
+      {design === 'grid' ? (
+        <View style={StyleSheet.absoluteFill}>
+          {[1, 2, 3, 4, 5, 6].map(i => (
+            <View key={`h${i}`} style={[styles.heroGridLine, { top: `${i * 14}%` }]} />
+          ))}
+          {[1, 2, 3, 4, 5].map(i => (
+            <View key={`v${i}`} style={[styles.heroGridLineV, { left: `${i * 16}%` }]} />
+          ))}
+        </View>
+      ) : null}
+      <View
+        style={[
+          styles.heroOrbA,
+          { backgroundColor: colors.heroOrbA },
+          aurora && { top: -110, right: -70, width: 250, height: 250, borderRadius: 125 },
+        ]}
+      />
+      <View
+        style={[
+          styles.heroOrbB,
+          { backgroundColor: colors.heroOrbB },
+          aurora && { bottom: -110, left: -65, width: 230, height: 230, borderRadius: 115 },
+        ]}
+      />
+      {aurora || design === 'grid' ? (
+        <View
+          style={[
+            styles.heroOrbC,
+            { backgroundColor: colors.heroOrbC },
+            design === 'grid' && { top: -40, right: 20, width: 120, height: 120, borderRadius: 60 },
+          ]}
+        />
+      ) : null}
+      {design === 'classic' || aurora ? (
+        <View style={styles.heroMark}>
+          <LogoMark size={168} />
+        </View>
+      ) : null}
     </View>
   );
 }
 
 export function DashboardScreen() {
-  const { colors } = useTheme();
+  const { colors, dashboardDesign } = useTheme();
   const insets = useSafeAreaInsets();
   const { settings, currency, precisionFor, toggleFavorite, updateSettings } = useSettings();
   const wallet = useWallet();
@@ -294,10 +331,18 @@ export function DashboardScreen() {
         ) : null}
 
         {/* Hero balance card */}
-        <View style={styles.hero}>
-          <HeroBackdrop />
+        <View
+          style={[
+            styles.hero,
+            {
+              backgroundColor: colors.heroBg,
+              borderColor: dashboardDesign === 'minimal' ? 'rgba(255,255,255,0.14)' : colors.heroBorder,
+            },
+          ]}
+        >
+          <HeroBackdrop design={dashboardDesign} colors={colors} />
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={styles.heroLabel}>
+            <Text style={[styles.heroLabel, { color: colors.heroLabel }]}>
               {data.fiatEnabled ? `Total value · ${currency.code}` : `Native balance · ${data.chain.shortName}`}
             </Text>
             <Pressable
@@ -305,33 +350,33 @@ export function DashboardScreen() {
               hitSlop={10}
               accessibilityRole="button"
               accessibilityLabel={hideBalances ? 'Show balances' : 'Hide balances'}
-              style={styles.heroEye}
+              style={[styles.heroEye, { backgroundColor: colors.heroChip }]}
             >
-              <Icon name={hideBalances ? 'eyeOff' : 'eye'} size={17} color="#A9B8CC" />
+              <Icon name={hideBalances ? 'eyeOff' : 'eye'} size={17} color={colors.heroSubtext} />
             </Pressable>
           </View>
 
           {showLoadingBalances ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 10 }}>
-              <View style={styles.heroSkeleton} />
-              <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: '#9FB0C6' }}>Loading on-chain balances…</Text>
+              <View style={[styles.heroSkeleton, { backgroundColor: colors.heroChip }]} />
+              <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: colors.heroLabel }}>Loading on-chain balances…</Text>
             </View>
           ) : (
-            <Text style={styles.heroValue} testID="total-balance" adjustsFontSizeToFit numberOfLines={1}>
+            <Text style={[styles.heroValue, { color: colors.heroText }]} testID="total-balance" adjustsFontSizeToFit numberOfLines={1}>
               {hideBalances ? '••••••' : data.fiatEnabled ? totalDisplay : nativeDisplay}
             </Text>
           )}
 
           <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10, gap: 8 }}>
             {data.fiatEnabled ? (
-              <Text style={styles.heroSub} testID="hero-native">
+              <Text style={[styles.heroSub, { color: colors.heroSubtext }]} testID="hero-native">
                 {nativeDisplay}
                 {data.fiatRate != null && !hideBalances && nativeBalance != null && nativeToken
                   ? ` · ${data.usdValueOf(nativeToken) != null ? formatFiat(data.fiatValueOf(nativeToken), currency) : '—'}`
                   : ''}
               </Text>
             ) : (
-              <Text style={styles.heroSub}>
+              <Text style={[styles.heroSub, { color: colors.heroSubtext }]}>
                 {data.chain.isTestnet ? 'Testnet coins have no fiat value' : 'Native coin balance'}
               </Text>
             )}
@@ -344,11 +389,11 @@ export function DashboardScreen() {
                   styles.statusDot,
                   {
                     backgroundColor:
-                      data.status === 'ready' ? (data.offline ? '#F5A524' : '#34D3A6') : data.status === 'error' ? '#FF6B7A' : '#8C9BB0',
+                      data.status === 'ready' ? (data.offline ? colors.warning : colors.success) : data.status === 'error' ? colors.danger : '#8C9BB0',
                   },
                 ]}
               />
-              <Text style={styles.heroStatus} numberOfLines={1}>
+              <Text style={[styles.heroStatus, { color: colors.heroMuted }]} numberOfLines={1}>
                 {data.status === 'loading'
                   ? 'Syncing with BNB Smart Chain…'
                   : data.status === 'error'
@@ -362,10 +407,10 @@ export function DashboardScreen() {
               </Text>
             </View>
             {data.fiatEnabled && data.status === 'ready' && !data.pricesAvailable && totalDisplay === '—' ? (
-              <Text style={styles.heroStatus}>Fiat feed unavailable</Text>
+              <Text style={[styles.heroStatus, { color: colors.heroMuted }]}>Fiat feed unavailable</Text>
             ) : null}
             {data.refreshing && !showLoadingBalances ? (
-              <Text style={styles.heroStatus}>Updating…</Text>
+              <Text style={[styles.heroStatus, { color: colors.heroMuted }]}>Updating…</Text>
             ) : null}
           </View>
         </View>
@@ -628,9 +673,7 @@ const styles = StyleSheet.create({
   hero: {
     marginTop: 14,
     borderRadius: radius.xxl,
-    backgroundColor: '#0C131D',
     borderWidth: 1,
-    borderColor: 'rgba(232,180,74,0.34)',
     padding: 20,
     overflow: 'hidden',
     minHeight: 176,
@@ -647,7 +690,6 @@ const styles = StyleSheet.create({
     width: 190,
     height: 190,
     borderRadius: 95,
-    backgroundColor: 'rgba(232,180,74,0.13)',
   },
   heroOrbB: {
     position: 'absolute',
@@ -656,20 +698,40 @@ const styles = StyleSheet.create({
     width: 170,
     height: 170,
     borderRadius: 85,
-    backgroundColor: 'rgba(76,201,240,0.07)',
+  },
+  heroOrbC: {
+    position: 'absolute',
+    top: -50,
+    left: 70,
+    width: 150,
+    height: 150,
+    borderRadius: 75,
+  },
+  heroGridLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.045)',
+  },
+  heroGridLineV: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 1,
+    backgroundColor: 'rgba(255,255,255,0.045)',
   },
   heroMark: { position: 'absolute', right: -34, bottom: -34, opacity: 0.16 },
-  heroLabel: { fontFamily: fonts.semibold, fontSize: 11.5, letterSpacing: 1.1, color: '#9FB0C6' },
+  heroLabel: { fontFamily: fonts.semibold, fontSize: 11.5, letterSpacing: 1.1 },
   heroEye: {
     width: 32,
     height: 32,
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.07)',
   },
-  heroValue: { fontFamily: fonts.displayBold, fontSize: 38, color: '#F6F8FC', marginTop: 8, letterSpacing: -0.6 },
-  heroSub: { fontFamily: fonts.medium, fontSize: 13.5, color: '#C4D0E0' },
+  heroValue: { fontFamily: fonts.displayBold, fontSize: 38, marginTop: 8, letterSpacing: -0.6 },
+  heroSub: { fontFamily: fonts.medium, fontSize: 13.5 },
   heroFooter: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -679,9 +741,9 @@ const styles = StyleSheet.create({
     borderTopColor: 'rgba(255,255,255,0.1)',
     gap: 8,
   },
-  heroStatus: { fontFamily: fonts.regular, fontSize: 11.5, color: '#8FA1B8' },
+  heroStatus: { fontFamily: fonts.regular, fontSize: 11.5 },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
-  heroSkeleton: { width: 170, height: 34, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.1)' },
+  heroSkeleton: { width: 170, height: 34, borderRadius: 10 },
   addressRow: {
     flexDirection: 'row',
     alignItems: 'center',

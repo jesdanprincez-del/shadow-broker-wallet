@@ -14,6 +14,16 @@ import type { Token } from '../core/tokens';
 import { registryTokens, sanitizeCustomToken } from '../core/tokens';
 import type { Currency } from '../core/precision';
 import { CURRENCIES, clampPrecision, getCurrency } from '../core/precision';
+import { validateLogoUrl } from '../core/logos';
+import type { DashboardDesign, LogoStyle, PaletteId } from '../theme';
+import {
+  DASHBOARD_DESIGNS,
+  DEFAULT_DASHBOARD_DESIGN,
+  DEFAULT_LOGO_STYLE,
+  DEFAULT_PALETTE,
+  LOGO_STYLES,
+  PALETTE_IDS,
+} from '../theme';
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
 
@@ -35,6 +45,16 @@ export interface AppSettings {
   customTokens: Record<string, Token[]>;
   /** Default swap slippage tolerance in basis points (50 = 0.5%). */
   slippageBps: number;
+  /** Coin logo shape/framing across the app. */
+  logoStyle: LogoStyle;
+  /** Load real coin logos from public token registries by contract address. */
+  showCoinLogos: boolean;
+  /** tokenKey → private custom https logo URL (stored only on this device). */
+  logoUrls: Record<string, string>;
+  /** Accent and surface colour design used across the app and dashboard. */
+  palette: PaletteId;
+  /** Dashboard hero backdrop design. */
+  dashboardDesign: DashboardDesign;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -49,6 +69,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   favorites: {},
   customTokens: {},
   slippageBps: 50,
+  logoStyle: DEFAULT_LOGO_STYLE,
+  showCoinLogos: true,
+  logoUrls: {},
+  palette: DEFAULT_PALETTE,
+  dashboardDesign: DEFAULT_DASHBOARD_DESIGN,
 };
 
 interface SettingsContextValue {
@@ -63,6 +88,8 @@ interface SettingsContextValue {
   toggleHidden: (key: string) => void;
   addCustomToken: (token: Token) => boolean;
   removeCustomToken: (chainId: ChainId, address: string) => void;
+  /** Set or clear a token's private custom logo URL. Returns false if invalid. */
+  setTokenLogoUrl: (key: string, url: string | null) => boolean;
   chainId: ChainId;
   currency: Currency;
   /** All known tokens for the selected network (native + curated + custom). */
@@ -72,6 +99,28 @@ interface SettingsContextValue {
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
+
+export function cleanLogoUrls(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  let count = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 500) {
+      break;
+    }
+    if (typeof key !== 'string' || !/^\d+:/i.test(key) || typeof value !== 'string') {
+      continue;
+    }
+    const checked = validateLogoUrl(value);
+    if (checked.valid && checked.url) {
+      out[`${key.split(':')[0]}:${key.slice(key.indexOf(':') + 1).toLowerCase()}`] = checked.url;
+      count += 1;
+    }
+  }
+  return out;
+}
 
 export function normalizeSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
   const merged: AppSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
@@ -99,6 +148,19 @@ export function normalizeSettings(raw: Partial<AppSettings> | null | undefined):
   merged.hidden = merged.hidden ?? {};
   merged.favorites = merged.favorites ?? {};
   merged.customTokens = merged.customTokens ?? {};
+  if (!LOGO_STYLES.some(style => style.id === merged.logoStyle)) {
+    merged.logoStyle = DEFAULT_LOGO_STYLE;
+  }
+  if (typeof merged.showCoinLogos !== 'boolean') {
+    merged.showCoinLogos = true;
+  }
+  merged.logoUrls = cleanLogoUrls(merged.logoUrls);
+  if (!PALETTE_IDS.includes(merged.palette)) {
+    merged.palette = DEFAULT_PALETTE;
+  }
+  if (!DASHBOARD_DESIGNS.some(design => design.id === merged.dashboardDesign)) {
+    merged.dashboardDesign = DEFAULT_DASHBOARD_DESIGN;
+  }
   return merged;
 }
 
@@ -210,18 +272,54 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const removeCustomToken = useCallback((chainId: ChainId, address: string) => {
+    const tokenKey = `${chainId}:${address.toLowerCase()}`;
     setSettings(prev => {
       const chainKey = String(chainId);
       const existing = prev.customTokens[chainKey] ?? [];
       const remaining = existing.filter(t => t.address.toLowerCase() !== address.toLowerCase());
+      const logoUrls = { ...prev.logoUrls };
+      delete logoUrls[tokenKey];
       const next = {
         ...prev,
         customTokens: { ...prev.customTokens, [chainKey]: remaining },
+        logoUrls,
       };
       latest.current = next;
       writeJson(STORAGE_KEYS.SETTINGS, next).catch(() => undefined);
       return next;
     });
+  }, []);
+
+  const setTokenLogoUrl = useCallback((key: string, url: string | null): boolean => {
+    const trimmed = (url ?? '').trim();
+    let clean: string | null = null;
+    if (trimmed) {
+      const checked = validateLogoUrl(trimmed);
+      if (!checked.valid || !checked.url) {
+        return false;
+      }
+      clean = checked.url;
+    }
+    setSettings(prev => {
+      const logoUrls = { ...prev.logoUrls };
+      const normalizedKey = `${key.split(':')[0]}:${key.slice(key.indexOf(':') + 1).toLowerCase()}`;
+      if (clean == null) {
+        if (!(normalizedKey in logoUrls)) {
+          return prev;
+        }
+        delete logoUrls[normalizedKey];
+      } else {
+        if (logoUrls[normalizedKey] === clean) {
+          return prev;
+        }
+        logoUrls[normalizedKey] = clean;
+      }
+      const next = { ...prev, logoUrls };
+      latest.current = next;
+      writeJson(STORAGE_KEYS.SETTINGS, next).catch(() => undefined);
+      return next;
+    });
+    return true;
   }, []);
 
   const chainId: ChainId = chainByKey(settings.network).chainId;
@@ -260,6 +358,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       toggleHidden,
       addCustomToken,
       removeCustomToken,
+      setTokenLogoUrl,
       chainId,
       currency,
       tokens,
@@ -277,6 +376,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       toggleHidden,
       addCustomToken,
       removeCustomToken,
+      setTokenLogoUrl,
       chainId,
       currency,
       tokens,

@@ -192,7 +192,7 @@ export function TokenImportScreen() {
           autoCorrect={false}
           spellCheck={false}
           error={contractError}
-          hint="Metadata (symbol, name, decimals) is read directly from the contract on-chain. No third-party token list is used."
+          hint="Metadata (symbol, name, decimals) is read directly from the contract on-chain. Real coin logos are optional and matched separately by contract address."
           right={
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
               <Pressable onPress={paste} hitSlop={8} accessibilityRole="button" accessibilityLabel="Paste contract address" style={{ padding: 8 }}>
@@ -257,7 +257,7 @@ export function TokenImportScreen() {
               testID="import-add"
             />
             <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, marginTop: 10, lineHeight: 17 }}>
-              Verify this contract address against an official source. A matching symbol does not make a token legitimate. Adding it only displays its real on-chain balance on this device.
+              Verify this contract address against an official source. A matching symbol does not make a token legitimate. Adding it only displays its real on-chain balance on this device. After adding, open the token&apos;s detail screen to set an optional private logo URL.
             </Text>
           </View>
         ) : null}

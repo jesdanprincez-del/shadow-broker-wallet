@@ -21,7 +21,17 @@ import {
 } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { NetworkBadge } from '../components/NetworkBadge';
-import { fonts, radius } from '../theme';
+import { TokenIcon } from '../components/TokenIcon';
+import {
+  buildColors,
+  DASHBOARD_DESIGNS,
+  fonts,
+  LOGO_STYLES,
+  PALETTES,
+  radius,
+  type DashboardDesign,
+  type PaletteId,
+} from '../theme';
 import { APP_VERSION } from '../core/config';
 import { CURRENCIES, formatFiat } from '../core/precision';
 import { shortAddress } from '../core/validation';
@@ -41,6 +51,46 @@ const APPEARANCE_OPTIONS: Array<{ value: AppearanceMode; label: string; icon: 'g
   { value: 'light', label: 'Light', icon: 'sun' },
   { value: 'dark', label: 'Dark', icon: 'moon' },
 ];
+
+const LOGO_PREVIEW_TOKEN = { symbol: 'CAKE', color: '#1FC7D4' };
+
+function DashboardMiniPreview({ design, palette }: { design: DashboardDesign; palette: PaletteId }) {
+  const c = buildColors(true, palette);
+  return (
+    <View style={[styles.miniHero, { backgroundColor: c.heroBg, borderColor: design === 'minimal' ? 'rgba(255,255,255,0.16)' : c.heroBorder }]}>
+      {design === 'classic' || design === 'aurora' ? (
+        <>
+          <View
+            style={[
+              styles.miniOrbA,
+              { backgroundColor: c.heroOrbA },
+              design === 'aurora' && { width: 46, height: 46, borderRadius: 23, top: -14, right: -10 },
+            ]}
+          />
+          <View
+            style={[
+              styles.miniOrbB,
+              { backgroundColor: c.heroOrbB },
+              design === 'aurora' && { width: 42, height: 42, borderRadius: 21, bottom: -16, left: -10 },
+            ]}
+          />
+        </>
+      ) : null}
+      {design === 'grid' ? (
+        <>
+          {[1, 2, 3].map(i => (
+            <View key={`h${i}`} style={[styles.miniGridH, { top: i * 12 }]} />
+          ))}
+          {[1, 2, 3].map(i => (
+            <View key={`v${i}`} style={[styles.miniGridV, { left: i * 20 }]} />
+          ))}
+        </>
+      ) : null}
+      <View style={[styles.miniLineLg, { backgroundColor: c.heroText }]} />
+      <View style={[styles.miniLineSm, { backgroundColor: c.heroSubtext }]} />
+    </View>
+  );
+}
 
 export function SettingsScreen() {
   const { colors } = useTheme();
@@ -213,7 +263,6 @@ export function SettingsScreen() {
             title="Appearance"
             subtitle="Dark default, light, or follow the system theme"
             right={<Text style={{ fontFamily: fonts.medium, fontSize: 13, color: colors.textSecondary }}>{appearanceLabel}</Text>}
-            last
           />
           <View style={{ flexDirection: 'row', gap: 8, paddingBottom: 14 }}>
             {APPEARANCE_OPTIONS.map(opt => {
@@ -233,6 +282,125 @@ export function SettingsScreen() {
                 </Pressable>
               );
             })}
+          </View>
+
+          <Divider />
+          <ToggleRow
+            title="Load real coin logos"
+            subtitle="Resolve real logos by contract address from the public PancakeSwap token list and Trust Wallet assets. Off = locally drawn monogram badges only."
+            value={s.showCoinLogos}
+            onValueChange={v => updateSettings({ showCoinLogos: v })}
+            testID="coin-logos-toggle"
+          />
+
+          <Divider />
+          <View style={{ paddingVertical: 14 }}>
+            <Text style={{ fontFamily: fonts.medium, fontSize: 14.5, color: colors.text }}>Coin logo style</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 3, lineHeight: 17 }}>
+              Shape and framing for coin logos across the app. Per-token private logo URLs are set on the token detail screen.
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 10, paddingRight: 4 }}>
+              {LOGO_STYLES.map(opt => {
+                const active = s.logoStyle === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => updateSettings({ logoStyle: opt.id })}
+                    testID={`logo-style-${opt.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Logo style ${opt.name}`}
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      styles.logoStyleCard,
+                      { backgroundColor: active ? colors.accentSoft : colors.surfaceAlt, borderColor: active ? colors.accent : colors.border },
+                    ]}
+                  >
+                    <TokenIcon token={LOGO_PREVIEW_TOKEN} size={34} style={opt.id} />
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: active ? colors.accent : colors.textSecondary, marginTop: 6 }}>
+                      {opt.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, marginTop: 8 }}>
+              {LOGO_STYLES.find(x => x.id === s.logoStyle)?.description}
+            </Text>
+          </View>
+
+          <Divider />
+          <View style={{ paddingVertical: 14 }}>
+            <Text style={{ fontFamily: fonts.medium, fontSize: 14.5, color: colors.text }}>Color design</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 3, lineHeight: 17 }}>
+              Accent, surfaces and dashboard hero colours used across the whole app.
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+              {PALETTES.map(p => {
+                const active = s.palette === p.id;
+                return (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => updateSettings({ palette: p.id })}
+                    testID={`palette-${p.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Color design ${p.name}`}
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      styles.paletteCard,
+                      { backgroundColor: active ? colors.accentSoft : colors.surfaceAlt, borderColor: active ? colors.accent : colors.border },
+                    ]}
+                  >
+                    <View style={{ flexDirection: 'row', gap: 4 }}>
+                      {p.swatches.map(sw => (
+                        <View key={sw} style={[styles.swatchDot, { backgroundColor: sw }]} />
+                      ))}
+                    </View>
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: active ? colors.accent : colors.text, marginTop: 7 }} numberOfLines={1}>
+                      {p.name}
+                    </Text>
+                    <Text style={{ fontFamily: fonts.regular, fontSize: 10.5, color: colors.textMuted, marginTop: 1 }} numberOfLines={1}>
+                      {p.description}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <Divider />
+          <View style={{ paddingVertical: 14 }}>
+            <Text style={{ fontFamily: fonts.medium, fontSize: 14.5, color: colors.text }}>Dashboard design</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 3, lineHeight: 17 }}>
+              Backdrop style for the balance hero card on the home dashboard.
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+              {DASHBOARD_DESIGNS.map(d => {
+                const active = s.dashboardDesign === d.id;
+                return (
+                  <Pressable
+                    key={d.id}
+                    onPress={() => updateSettings({ dashboardDesign: d.id })}
+                    testID={`dashboard-design-${d.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Dashboard design ${d.name}`}
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      styles.designCard,
+                      { backgroundColor: active ? colors.accentSoft : colors.surfaceAlt, borderColor: active ? colors.accent : colors.border },
+                    ]}
+                  >
+                    <DashboardMiniPreview design={d.id} palette={s.palette} />
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 }}>
+                      <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: active ? colors.accent : colors.text }}>{d.name}</Text>
+                      {active ? <Icon name="checkCircle" size={13} color={colors.accent} /> : null}
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, marginTop: 8 }}>
+              {DASHBOARD_DESIGNS.find(x => x.id === s.dashboardDesign)?.description}
+            </Text>
           </View>
         </Card>
 
@@ -469,4 +637,41 @@ const styles = StyleSheet.create({
     padding: 12,
     marginBottom: 8,
   },
+  logoStyleCard: {
+    width: 74,
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+  },
+  paletteCard: {
+    width: '48%',
+    flexGrow: 1,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: 10,
+  },
+  swatchDot: { width: 15, height: 15, borderRadius: 7.5, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
+  designCard: {
+    width: '48%',
+    flexGrow: 1,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: 8,
+  },
+  miniHero: {
+    height: 58,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    overflow: 'hidden',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  miniOrbA: { position: 'absolute', top: -12, right: -10, width: 36, height: 36, borderRadius: 18 },
+  miniOrbB: { position: 'absolute', bottom: -14, left: -8, width: 32, height: 32, borderRadius: 16 },
+  miniGridH: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: 'rgba(255,255,255,0.07)' },
+  miniGridV: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: 'rgba(255,255,255,0.07)' },
+  miniLineLg: { width: 34, height: 6, borderRadius: 3, opacity: 0.9 },
+  miniLineSm: { width: 22, height: 4, borderRadius: 2, opacity: 0.65, marginTop: 5 },
 });

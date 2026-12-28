@@ -7,6 +7,7 @@ import React, { useEffect } from 'react';
 import { BackHandler, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SettingsProvider } from './src/state/SettingsContext';
+import { TokenLogoProvider } from './src/state/TokenLogoContext';
 import { ThemeProvider, useTheme } from './src/state/ThemeProvider';
 import { ToastProvider } from './src/state/ToastContext';
 import { WalletProvider, useWallet } from './src/state/WalletContext';
@@ -36,13 +37,15 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SettingsProvider>
-        <ThemeProvider>
-          <ToastProvider>
-            <WalletProvider>
-              <Root />
-            </WalletProvider>
-          </ToastProvider>
-        </ThemeProvider>
+        <TokenLogoProvider>
+          <ThemeProvider>
+            <ToastProvider>
+              <WalletProvider>
+                <Root />
+              </WalletProvider>
+            </ToastProvider>
+          </ThemeProvider>
+        </TokenLogoProvider>
       </SettingsProvider>
     </SafeAreaProvider>
   );

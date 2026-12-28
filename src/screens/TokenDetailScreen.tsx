@@ -6,12 +6,13 @@ import { useSettings } from '../state/SettingsContext';
 import { useChainData } from '../state/ChainDataContext';
 import { useNavigation } from '../state/NavigationContext';
 import { useToast } from '../state/ToastContext';
-import { Button, Card, EmptyState, Header, KeyValueRow, Note, Pill, Screen, SheetModal } from '../components/ui';
+import { Button, Card, EmptyState, Header, Input, KeyValueRow, Note, Pill, Screen, SheetModal } from '../components/ui';
 import { TokenIcon } from '../components/TokenIcon';
 import { Icon } from '../components/Icon';
 import { NetworkBadge } from '../components/NetworkBadge';
 import { fonts, radius } from '../theme';
 import { keyOf } from '../core/tokens';
+import { validateLogoUrl } from '../core/logos';
 import { formatFiat, formatPrice, formatTokenAmount } from '../core/precision';
 import { clampPrecision } from '../core/precision';
 
@@ -20,7 +21,7 @@ const PRESET_PRECISIONS = [0, 2, 4, 6, 8];
 export function TokenDetailScreen({ params }: { params?: Record<string, unknown> }) {
   const { colors } = useTheme();
   const settings = useSettings();
-  const { tokens, settings: s, precisionFor, setTokenPrecision, resetTokenPrecision, toggleFavorite, toggleHidden, removeCustomToken, currency } = settings;
+  const { tokens, settings: s, precisionFor, setTokenPrecision, resetTokenPrecision, toggleFavorite, toggleHidden, removeCustomToken, setTokenLogoUrl, currency } = settings;
   const data = useChainData();
   const nav = useNavigation();
   const { showToast } = useToast();
@@ -29,6 +30,8 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
   const tokenKey = typeof params?.tokenKey === 'string' ? params.tokenKey : '';
   const token = useMemo(() => tokens.find(t => keyOf(t) === tokenKey), [tokens, tokenKey]);
   const [removeOpen, setRemoveOpen] = useState(false);
+  const [logoUrlText, setLogoUrlText] = useState(() => (token ? s.logoUrls[keyOf(token)] ?? '' : ''));
+  const [logoError, setLogoError] = useState<string | null>(null);
 
   if (!token) {
     return (
@@ -79,6 +82,28 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
   const copy = (text: string, label: string) => {
     Clipboard.setString(text);
     showToast(`${label} copied to clipboard`, 'success');
+  };
+
+  const customLogoUrl = s.logoUrls[key] ?? '';
+  const saveLogoUrl = () => {
+    const checked = validateLogoUrl(logoUrlText);
+    if (!checked.valid || !checked.url) {
+      setLogoError(checked.error ?? 'Enter a valid https:// image URL');
+      return;
+    }
+    if (!setTokenLogoUrl(key, checked.url)) {
+      setLogoError('Could not save this logo URL');
+      return;
+    }
+    setLogoUrlText(checked.url);
+    setLogoError(null);
+    showToast('Private logo URL saved on this device', 'success');
+  };
+  const removeLogoUrl = () => {
+    setTokenLogoUrl(key, null);
+    setLogoUrlText('');
+    setLogoError(null);
+    showToast('Custom logo URL removed');
   };
 
   const sampleRaw = 1234567890123456789n;
@@ -138,6 +163,58 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
           <Button title="Send" icon="send" size="md" style={{ flex: 1 }} onPress={() => nav.push('send', { tokenKey: key })} testID="detail-send" />
           <Button title="Receive" icon="receive" size="md" variant="secondary" style={{ flex: 1 }} onPress={() => nav.push('receive', { tokenKey: key })} />
           <Button title="Swap" icon="swap" size="md" variant="secondary" style={{ flex: 1 }} onPress={() => nav.openSwap(key)} testID="detail-swap" />
+        </View>
+      </Card>
+
+      {/* Coin logo */}
+      <Text style={[styles.section, { color: colors.textMuted }]}>COIN LOGO</Text>
+      <Card>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <TokenIcon token={token} size={52} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: colors.text }}>Private logo URL</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 3, lineHeight: 17 }}>
+              {customLogoUrl
+                ? 'Using your private custom logo URL on this device.'
+                : s.showCoinLogos
+                  ? 'Using the automatic logo matched by contract address when available; otherwise a monogram badge.'
+                  : 'Automatic coin logos are off in Settings. Showing a monogram badge unless you add a URL.'}
+            </Text>
+          </View>
+        </View>
+        <View style={{ height: 12 }} />
+        <Input
+          label="Custom logo image URL (optional)"
+          value={logoUrlText}
+          onChangeText={t => {
+            setLogoUrlText(t);
+            setLogoError(null);
+          }}
+          placeholder="https://example.com/token-logo.png"
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          error={logoError}
+          hint="https only. Stored privately in this device's local settings and never uploaded; your device loads the image directly from that host."
+          testID="token-logo-url-input"
+        />
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+          <Button
+            title="Save logo URL"
+            size="md"
+            style={{ flex: 1 }}
+            onPress={saveLogoUrl}
+            disabled={!logoUrlText.trim()}
+            testID="token-logo-save"
+          />
+          {customLogoUrl ? (
+            <Button title="Remove custom" variant="secondary" size="md" style={{ flex: 1 }} onPress={removeLogoUrl} testID="token-logo-remove" />
+          ) : null}
+        </View>
+        <View style={{ marginTop: 12 }}>
+          <Note tone="neutral" icon="info">
+            Real coin logos are matched strictly by contract address from public registries (PancakeSwap token list and Trust Wallet assets). A custom URL takes priority, is stored only on this device, and loads directly from the host you choose — that host can see your IP address. SHADOWLYNX never uploads your logo URLs or wallet data.
+          </Note>
         </View>
       </Card>
 
