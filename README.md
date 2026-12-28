@@ -180,13 +180,21 @@ See [`docs/RELEASE.md`](docs/RELEASE.md) for the full step-by-step runbook.
 
 ## Release APK URL
 
-Once the release workflow has run for tag `v1.0.0`, the APK is at:
+The signed `v1.0.0` APK is published on GitHub Releases:
 
 ```
-https://github.com/OWNER/REPO/releases/download/v1.0.0/SHADOW-BROKER-WALLET.apk
+https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.0.0/SHADOW-BROKER-WALLET.apk
 ```
 
-Replace `OWNER/REPO` with your GitHub repository. **This URL is not live until you push the repository, configure the secrets and publish the release.** A matching `SHADOW-BROKER-WALLET.apk.sha256` is published next to it.
+Checksum file (published next to the APK):
+
+```
+https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.0.0/SHADOW-BROKER-WALLET.apk.sha256
+```
+
+Release page: <https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/tag/v1.0.0>
+
+Signing certificate SHA-256: `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb659e790641beeb`. After downloading, verify the checksum with `sha256sum -c SHADOW-BROKER-WALLET.apk.sha256` before installing.
 
 ---
 
