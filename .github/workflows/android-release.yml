@@ -38,6 +38,12 @@ jobs:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       NODE_VERSION: '22'
       JAVA_VERSION: '21'
+      # GitHub-hosted ubuntu runners ship a preinstalled Android SDK here.
+      # We deliberately do NOT use android-actions/setup-android: its v3
+      # release runs `sdkmanager tools`, which no longer exists in modern
+      # cmdline-tools and fails the job.
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_PLATFORM: 'platforms;android-37.0'
       ANDROID_BUILD_TOOLS: '37.0.0'
       ANDROID_NDK: '28.2.13676358'
@@ -110,13 +116,32 @@ jobs:
           mkdir -p "$HOME/.gradle"
           printf 'org.gradle.java.installations.paths=%s\norg.gradle.java.installations.auto-download=false\n' "$JDK17" >> "$HOME/.gradle/gradle.properties"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android platform, build-tools and NDK
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK" "platform-tools" > /dev/null
+          set -euo pipefail
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::Preinstalled Android SDK not found at $ANDROID_HOME"
+            exit 1
+          fi
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $ANDROID_HOME/cmdline-tools"
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK" "platform-tools"
+          test -d "$ANDROID_HOME/platforms/android-37.0"
+          test -d "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          test -d "$ANDROID_HOME/ndk/$ANDROID_NDK"
+          # Make the freshly installed tools visible to later steps / Gradle.
+          {
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
+            echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+            echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          } >> "$GITHUB_ENV"
 
       - name: Decode release keystore (temporary, outside the repo)
         env:
