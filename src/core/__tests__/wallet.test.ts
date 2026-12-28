@@ -9,9 +9,13 @@ import {
   deriveRoot,
   derivationPath,
   generateMnemonic,
+  hdAccountId,
   normalizeMnemonic,
+  privateKeyAccountId,
   privateKeyFromRoot,
+  privateKeyToAddress,
   validateMnemonic,
+  validatePrivateKey,
 } from '../wallet';
 
 // Public BIP-39 test vector (from the BIP-39 specification). No real funds.
@@ -116,5 +120,38 @@ describe('mnemonic validation and generation', () => {
     expect(twentyFour.split(' ')).toHaveLength(24);
     expect(validateMnemonic(twentyFour).valid).toBe(true);
     expect(set.size).toBe(5);
+  });
+});
+
+describe('raw private key import helpers', () => {
+  const PK = VECTOR[0].privateKey;
+  const PK_NO_PREFIX = PK.slice(2);
+  const ADDRESS = VECTOR[0].address;
+
+  it('accepts 64 hex characters with or without 0x and returns a canonical key and address', () => {
+    expect(validatePrivateKey(PK)).toMatchObject({ valid: true, normalized: PK, address: ADDRESS });
+    expect(validatePrivateKey(PK_NO_PREFIX)).toMatchObject({ valid: true, normalized: PK, address: ADDRESS });
+    expect(validatePrivateKey(`  0x${PK_NO_PREFIX.toUpperCase()}  `)).toMatchObject({
+      valid: true,
+      normalized: PK,
+      address: ADDRESS,
+    });
+    expect(privateKeyToAddress(PK)).toBe(ADDRESS);
+  });
+
+  it('rejects empty, malformed, out-of-range and wrong-length keys', () => {
+    expect(validatePrivateKey('').valid).toBe(false);
+    expect(validatePrivateKey('0x1234').valid).toBe(false);
+    expect(validatePrivateKey('zz'.repeat(32)).valid).toBe(false);
+    expect(validatePrivateKey('0x' + '00'.repeat(32)).valid).toBe(false);
+    expect(validatePrivateKey('0x' + 'ff'.repeat(32)).valid).toBe(false);
+    expect(validatePrivateKey(PK + '00').valid).toBe(false);
+    expect(() => privateKeyToAddress('nope')).toThrow();
+  });
+
+  it('builds stable account ids', () => {
+    expect(hdAccountId(0)).toBe('hd:0');
+    expect(hdAccountId(7)).toBe('hd:7');
+    expect(privateKeyAccountId(ADDRESS)).toBe(`pk:${ADDRESS.toLowerCase()}`);
   });
 });

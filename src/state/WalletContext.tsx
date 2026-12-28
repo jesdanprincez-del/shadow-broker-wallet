@@ -24,8 +24,12 @@ import {
   deriveAccountFromRoot,
   privateKeyFromRoot,
   defaultAccountLabel,
+  validatePrivateKey,
+  privateKeyToAddress,
+  hdAccountId,
+  privateKeyAccountId,
 } from '../core/wallet';
-import type { UnlockMode, VaultData, VaultMeta } from '../core/vault';
+import type { UnlockMode, VaultAccountRecord, VaultData, VaultMeta } from '../core/vault';
 import {
   VaultError,
   PIN_LENGTH,
@@ -41,8 +45,14 @@ import {
   changePin as rewrapVaultPin,
 } from '../core/vault';
 
+export type AccountKind = 'hd' | 'privateKey';
+
 export interface AccountInfo {
-  index: number;
+  /** Stable account id: `hd:<index>` or `pk:<lowercase address>`. */
+  id: string;
+  kind: AccountKind;
+  /** BIP-44 index for derived accounts; null for imported private-key accounts. */
+  index: number | null;
   label: string;
   address: string;
 }
@@ -59,8 +69,10 @@ interface WalletContextValue {
   unlockMode: UnlockMode | null;
   walletName: string;
   accounts: AccountInfo[];
-  activeIndex: number;
+  activeAccountId: string;
   activeAccount: AccountInfo | null;
+  /** True when the vault has a BIP-39 recovery phrase. Private-key-only wallets do not. */
+  hasRecoveryPhrase: boolean;
   createWallet: (opts: {
     words: 12 | 24;
     unlockMode: UnlockMode;
@@ -69,18 +81,25 @@ interface WalletContextValue {
     phrase?: string;
   }) => Promise<void>;
   importWallet: (phrase: string, opts: { unlockMode: UnlockMode; pin?: string }) => Promise<void>;
+  /** Create a new private-key-only wallet from a raw private key. */
+  importPrivateKeyWallet: (
+    privateKey: string,
+    opts: { label?: string; unlockMode: UnlockMode; pin?: string },
+  ) => Promise<void>;
   unlockWithPinAction: (pin: string) => Promise<void>;
   unlockWithBiometricAction: () => Promise<void>;
   lock: () => void;
   addAccount: () => Promise<AccountInfo>;
-  renameAccount: (index: number, label: string) => Promise<void>;
-  selectAccount: (index: number) => Promise<void>;
+  /** Add an imported private-key account to the current wallet. */
+  importPrivateKey: (privateKey: string, label?: string) => Promise<AccountInfo>;
+  renameAccount: (id: string, label: string) => Promise<void>;
+  selectAccount: (id: string) => Promise<void>;
   setWalletName: (name: string) => Promise<void>;
   resetWallet: () => Promise<void>;
   /** Re-authenticate (biometric or PIN) and return the recovery phrase. Never log the result. */
   authorizeMnemonic: (reason: string) => Promise<string>;
-  /** Re-authenticate and derive a private key. Never log the result. */
-  authorizePrivateKey: (index: number, reason: string) => Promise<string>;
+  /** Re-authenticate and return the private key for an account (derived on demand or imported). Never log the result. */
+  authorizePrivateKey: (accountId: string, reason: string) => Promise<string>;
   changePin: (oldPin: string, newPin: string) => Promise<void>;
   switchUnlockMode: (mode: UnlockMode, newPin?: string) => Promise<void>;
 }
@@ -90,6 +109,11 @@ const WalletContext = createContext<WalletContextValue | null>(null);
 
 function isCancel(err: unknown): boolean {
   return err instanceof VaultError && err.code === 'CANCELLED';
+}
+
+function cleanAccountLabel(label: string | undefined, fallback: string): string {
+  const clean = (label ?? '').trim().slice(0, 32);
+  return clean || fallback;
 }
 
 export function WalletProvider({ children }: { children: React.ReactNode }) {
@@ -145,7 +169,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const applyUnlocked = useCallback((unlocked: { data: VaultData; dek: Uint8Array; meta: VaultMeta }) => {
     clearSecrets();
     dekRef.current = unlocked.dek;
-    rootRef.current = deriveRoot(unlocked.data.mnemonic);
+    rootRef.current = unlocked.data.mnemonic ? deriveRoot(unlocked.data.mnemonic) : null;
     setVaultData(unlocked.data);
     setMeta(unlocked.meta);
     setPhase('unlocked');
@@ -183,6 +207,38 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setVaultData(next);
   }, []);
 
+  const accounts = useMemo<AccountInfo[]>(() => {
+    if (!vaultData) {
+      return [];
+    }
+    return vaultData.accounts.map(a => {
+      if (a.kind === 'hd') {
+        if (!rootRef.current || a.index == null) {
+          throw new Error('Wallet is locked');
+        }
+        return {
+          id: a.id,
+          kind: 'hd' as const,
+          index: a.index,
+          label: a.label,
+          address: deriveAccountFromRoot(rootRef.current, a.index).address,
+        };
+      }
+      return {
+        id: a.id,
+        kind: 'privateKey' as const,
+        index: null,
+        label: a.label,
+        address: privateKeyToAddress(a.privateKey ?? ''),
+      };
+    });
+  }, [vaultData]);
+
+  const activeAccount = useMemo(
+    () => accounts.find(a => a.id === vaultData?.activeAccountId) ?? accounts[0] ?? null,
+    [accounts, vaultData],
+  );
+
   const createWallet = useCallback(
     async (opts: {
       words: 12 | 24;
@@ -209,10 +265,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       }
       const now = new Date().toISOString();
       const data: VaultData = {
-        version: 1,
+        version: 2,
         mnemonic: phrase,
-        accounts: [{ index: 0, label: defaultAccountLabel(0) }],
-        activeIndex: 0,
+        accounts: [{ id: hdAccountId(0), kind: 'hd', label: defaultAccountLabel(0), index: 0 }],
+        activeAccountId: hdAccountId(0),
         walletName: DEFAULT_WALLET_NAME,
         createdAt: now,
         wordCount: opts.words,
@@ -235,13 +291,44 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       }
       const now = new Date().toISOString();
       const data: VaultData = {
-        version: 1,
+        version: 2,
         mnemonic: check.normalized,
-        accounts: [{ index: 0, label: defaultAccountLabel(0) }],
-        activeIndex: 0,
+        accounts: [{ id: hdAccountId(0), kind: 'hd', label: defaultAccountLabel(0), index: 0 }],
+        activeAccountId: hdAccountId(0),
         walletName: DEFAULT_WALLET_NAME,
         createdAt: now,
         wordCount: check.wordCount,
+      };
+      const unlocked = await createVaultStorage(data, { unlockMode: opts.unlockMode, pin: opts.pin });
+      applyUnlocked(unlocked);
+    },
+    [applyUnlocked],
+  );
+
+  const importPrivateKeyWallet = useCallback(
+    async (
+      privateKey: string,
+      opts: { label?: string; unlockMode: UnlockMode; pin?: string },
+    ) => {
+      const existing = await readVaultMeta();
+      if (existing) {
+        throw new Error('A wallet already exists on this device');
+      }
+      const check = validatePrivateKey(privateKey);
+      if (!check.valid || !check.normalized || !check.address) {
+        throw new Error(check.error ?? 'Invalid private key');
+      }
+      const id = privateKeyAccountId(check.address);
+      const label = cleanAccountLabel(opts.label, 'Imported Account 1');
+      const now = new Date().toISOString();
+      const data: VaultData = {
+        version: 2,
+        mnemonic: null,
+        accounts: [{ id, kind: 'privateKey', label, privateKey: check.normalized }],
+        activeAccountId: id,
+        walletName: DEFAULT_WALLET_NAME,
+        createdAt: now,
+        wordCount: 0,
       };
       const unlocked = await createVaultStorage(data, { unlockMode: opts.unlockMode, pin: opts.pin });
       applyUnlocked(unlocked);
@@ -258,31 +345,73 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   );
 
   const unlockWithBiometricAction = useCallback(async () => {
-    const unlocked = await unlockWithBiometric('Unlock Shadow Broker Wallet');
+    const unlocked = await unlockWithBiometric('Unlock SHADOWLYNX WALLET');
     applyUnlocked(unlocked);
   }, [applyUnlocked]);
 
   const addAccount = useCallback(async (): Promise<AccountInfo> => {
-    if (!vaultData || !rootRef.current) {
-      throw new Error('Wallet is locked');
+    if (!vaultData || !rootRef.current || !vaultData.mnemonic) {
+      throw new Error('This wallet has no recovery phrase. Import a private key instead.');
     }
-    const nextIndex = vaultData.accounts.reduce((max, a) => Math.max(max, a.index), -1) + 1;
+    const nextIndex =
+      vaultData.accounts.reduce(
+        (max, a) => Math.max(max, a.kind === 'hd' && a.index != null ? a.index : -1),
+        -1,
+      ) + 1;
+    const id = hdAccountId(nextIndex);
+    const label = defaultAccountLabel(nextIndex);
     const account: AccountInfo = {
+      id,
+      kind: 'hd',
       index: nextIndex,
-      label: defaultAccountLabel(nextIndex),
+      label,
       address: deriveAccountFromRoot(rootRef.current, nextIndex).address,
     };
+    const record: VaultAccountRecord = { id, kind: 'hd', label, index: nextIndex };
     const next: VaultData = {
       ...vaultData,
-      accounts: [...vaultData.accounts, { index: nextIndex, label: account.label }],
-      activeIndex: nextIndex,
+      accounts: [...vaultData.accounts, record],
+      activeAccountId: id,
     };
     await persistData(next);
     return account;
   }, [vaultData, persistData]);
 
+  const importPrivateKey = useCallback(
+    async (privateKey: string, label?: string): Promise<AccountInfo> => {
+      if (!vaultData) {
+        throw new Error('Wallet is locked');
+      }
+      const check = validatePrivateKey(privateKey);
+      if (!check.valid || !check.normalized || !check.address) {
+        throw new Error(check.error ?? 'Invalid private key');
+      }
+      const address = check.address;
+      if (accounts.some(a => a.address.toLowerCase() === address.toLowerCase())) {
+        throw new Error('This private key is already in your wallet');
+      }
+      const id = privateKeyAccountId(address);
+      const importedCount = vaultData.accounts.filter(a => a.kind === 'privateKey').length;
+      const clean = cleanAccountLabel(label, `Imported Account ${importedCount + 1}`);
+      const record: VaultAccountRecord = {
+        id,
+        kind: 'privateKey',
+        label: clean,
+        privateKey: check.normalized,
+      };
+      const next: VaultData = {
+        ...vaultData,
+        accounts: [...vaultData.accounts, record],
+        activeAccountId: id,
+      };
+      await persistData(next);
+      return { id, kind: 'privateKey', index: null, label: clean, address };
+    },
+    [vaultData, persistData, accounts],
+  );
+
   const renameAccount = useCallback(
-    async (index: number, label: string) => {
+    async (id: string, label: string) => {
       if (!vaultData) {
         throw new Error('Wallet is locked');
       }
@@ -290,9 +419,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       if (!clean) {
         throw new Error('Account label cannot be empty');
       }
+      if (!vaultData.accounts.some(a => a.id === id)) {
+        throw new Error('Unknown account');
+      }
       const next: VaultData = {
         ...vaultData,
-        accounts: vaultData.accounts.map(a => (a.index === index ? { ...a, label: clean } : a)),
+        accounts: vaultData.accounts.map(a => (a.id === id ? { ...a, label: clean } : a)),
       };
       await persistData(next);
     },
@@ -300,17 +432,17 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   );
 
   const selectAccount = useCallback(
-    async (index: number) => {
+    async (id: string) => {
       if (!vaultData) {
         throw new Error('Wallet is locked');
       }
-      if (!vaultData.accounts.some(a => a.index === index)) {
+      if (!vaultData.accounts.some(a => a.id === id)) {
         throw new Error('Unknown account');
       }
-      if (vaultData.activeIndex === index) {
+      if (vaultData.activeAccountId === id) {
         return;
       }
-      await persistData({ ...vaultData, activeIndex: index });
+      await persistData({ ...vaultData, activeAccountId: id });
     },
     [vaultData, persistData],
   );
@@ -408,16 +540,32 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const authorizeMnemonic = useCallback(
     async (reason: string): Promise<string> => {
       const data = await authorize(reason);
+      if (!data.mnemonic) {
+        throw new Error('This wallet has no recovery phrase because it was imported from a private key.');
+      }
       return data.mnemonic;
     },
     [authorize],
   );
 
   const authorizePrivateKey = useCallback(
-    async (index: number, reason: string): Promise<string> => {
+    async (accountId: string, reason: string): Promise<string> => {
       const data = await authorize(reason);
+      const record = data.accounts.find(a => a.id === accountId);
+      if (!record) {
+        throw new Error('Account not found');
+      }
+      if (record.kind === 'privateKey') {
+        if (!record.privateKey) {
+          throw new Error('Imported private key is missing from the vault');
+        }
+        return record.privateKey;
+      }
+      if (!data.mnemonic) {
+        throw new Error('This wallet has no recovery phrase');
+      }
       const root = deriveRoot(data.mnemonic);
-      return privateKeyFromRoot(root, index);
+      return privateKeyFromRoot(root, record.index ?? 0);
     },
     [authorize],
   );
@@ -450,36 +598,23 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     [meta],
   );
 
-  const accounts = useMemo<AccountInfo[]>(() => {
-    if (!vaultData || !rootRef.current) {
-      return [];
-    }
-    return vaultData.accounts.map(a => ({
-      index: a.index,
-      label: a.label,
-      address: deriveAccountFromRoot(rootRef.current!, a.index).address,
-    }));
-  }, [vaultData]);
-
-  const activeAccount = useMemo(
-    () => accounts.find(a => a.index === vaultData?.activeIndex) ?? accounts[0] ?? null,
-    [accounts, vaultData],
-  );
-
   const value = useMemo<WalletContextValue>(
     () => ({
       phase,
       unlockMode: meta?.unlockMode ?? null,
       walletName: vaultData?.walletName ?? DEFAULT_WALLET_NAME,
       accounts,
-      activeIndex: vaultData?.activeIndex ?? 0,
+      activeAccountId: vaultData?.activeAccountId ?? '',
       activeAccount,
+      hasRecoveryPhrase: !!vaultData?.mnemonic,
       createWallet,
       importWallet,
+      importPrivateKeyWallet,
       unlockWithPinAction,
       unlockWithBiometricAction,
       lock,
       addAccount,
+      importPrivateKey,
       renameAccount,
       selectAccount,
       setWalletName,
@@ -497,10 +632,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       activeAccount,
       createWallet,
       importWallet,
+      importPrivateKeyWallet,
       unlockWithPinAction,
       unlockWithBiometricAction,
       lock,
       addAccount,
+      importPrivateKey,
       renameAccount,
       selectAccount,
       setWalletName,

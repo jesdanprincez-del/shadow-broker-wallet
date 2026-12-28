@@ -41,7 +41,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   network: 'mainnet',
   currency: 'USD',
   showFiat: true,
-  appearance: 'system',
+  // SHADOWLYNX defaults to dark; users can still choose Light or System in Settings.
+  appearance: 'dark',
   defaultPrecision: null,
   precisionOverrides: {},
   hidden: {},
@@ -72,13 +73,13 @@ interface SettingsContextValue {
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 
-function normalizeSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
+export function normalizeSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
   const merged: AppSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
   if (merged.network !== 'mainnet' && merged.network !== 'testnet') {
     merged.network = 'mainnet';
   }
   if (!['system', 'light', 'dark'].includes(merged.appearance)) {
-    merged.appearance = 'system';
+    merged.appearance = 'dark';
   }
   if (!CURRENCIES.some(c => c.code === merged.currency)) {
     merged.currency = 'USD';

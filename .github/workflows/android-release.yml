@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to create/update (e.g. v1.0.0)'
+        description: 'Release tag to create/update (e.g. v1.1.0)'
         required: true
         type: string
 
@@ -164,8 +164,8 @@ jobs:
           ./gradlew :app:assembleRelease --no-daemon --console=plain
           APK="app/build/outputs/apk/release/app-release.apk"
           test -f "$APK"
-          cp "$APK" "$RUNNER_TEMP/SHADOW-BROKER-WALLET.apk"
-          echo "APK_PATH=$RUNNER_TEMP/SHADOW-BROKER-WALLET.apk" >> "$GITHUB_ENV"
+          cp "$APK" "$RUNNER_TEMP/SHADOWLYNX-WALLET.apk"
+          echo "APK_PATH=$RUNNER_TEMP/SHADOWLYNX-WALLET.apk" >> "$GITHUB_ENV"
 
       - name: Verify APK signature and fingerprint
         env:
@@ -185,26 +185,26 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          sha256sum SHADOW-BROKER-WALLET.apk > SHADOW-BROKER-WALLET.apk.sha256
-          SIZE="$(stat -c %s SHADOW-BROKER-WALLET.apk)"
-          CERT_SHA256="$("$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)" verify --print-certs SHADOW-BROKER-WALLET.apk | grep -m1 'SHA-256 digest' | sed 's/.*: //')"
+          sha256sum SHADOWLYNX-WALLET.apk > SHADOWLYNX-WALLET.apk.sha256
+          SIZE="$(stat -c %s SHADOWLYNX-WALLET.apk)"
+          CERT_SHA256="$("$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)" verify --print-certs SHADOWLYNX-WALLET.apk | grep -m1 'SHA-256 digest' | sed 's/.*: //')"
           VERSION_NAME="$(grep -m1 'versionName' "$GITHUB_WORKSPACE/android/app/build.gradle" | sed -E 's/.*"([^"]+)".*/\1/')"
           cat > release-notes.md <<EOF
-          ## Shadow Broker Wallet $TAG
+          ## SHADOWLYNX WALLET $TAG
 
           Self-custody BNB Smart Chain wallet for Android (mainnet 56 / testnet 97).
 
           | | |
           |---|---|
-          | APK | \`SHADOW-BROKER-WALLET.apk\` |
+          | APK | \`SHADOWLYNX-WALLET.apk\` |
           | Size | $SIZE bytes |
           | Min Android | 7.0 (API 24) |
           | Signing certificate SHA-256 | \`$CERT_SHA256\` |
 
-          SHA-256 of the APK is published in \`SHADOW-BROKER-WALLET.apk.sha256\`. Verify it before installing:
+          SHA-256 of the APK is published in \`SHADOWLYNX-WALLET.apk.sha256\`. Verify it before installing:
 
           \`\`\`bash
-          sha256sum -c SHADOW-BROKER-WALLET.apk.sha256
+          sha256sum -c SHADOWLYNX-WALLET.apk.sha256
           \`\`\`
 
           > **Security notice:** This is a v$VERSION_NAME self-custody wallet that has not yet undergone an independent security audit.
@@ -229,10 +229,10 @@ jobs:
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" "${APK_PATH}.sha256" --clobber
-            gh release edit "$TAG" --title "Shadow Broker Wallet $TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release edit "$TAG" --title "SHADOWLYNX WALLET $TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
           else
             gh release create "$TAG" "$APK_PATH" "${APK_PATH}.sha256" \
-              --title "Shadow Broker Wallet $TAG" \
+              --title "SHADOWLYNX WALLET $TAG" \
               --notes-file "$RUNNER_TEMP/release-notes.md" \
               --verify-tag
           fi
@@ -240,7 +240,7 @@ jobs:
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: shadow-broker-wallet-${{ github.ref_name }}
+          name: shadowlynx-wallet-${{ github.ref_name }}
           path: |
             ${{ env.APK_PATH }}
             ${{ env.APK_PATH }}.sha256

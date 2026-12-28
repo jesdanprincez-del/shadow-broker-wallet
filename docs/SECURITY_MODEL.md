@@ -1,4 +1,4 @@
-# Security Model — Shadow Broker Wallet v1.0.0
+# Security Model — SHADOWLYNX WALLET v1.1.0
 
 This document describes how the wallet protects secrets, what it defends
 against, and where the limits are. It is written for users and reviewers. It is
@@ -12,7 +12,8 @@ not a substitute for an independent audit — none has been performed.
 | Data encryption key (DEK, 256-bit) | Critical — decrypts the vault | Wrapped by PIN, or sealed in Android Keystore |
 | PIN (6 digits) | High | Never stored; used to derive a key-encryption key |
 | Keystore pepper (256-bit) | High (with PIN mode) | Android Keystore via `react-native-keychain` (`com.shadowbroker.wallet.pepper`) |
-| Account private keys | Critical | Derived in memory from the mnemonic only when signing; never persisted |
+| HD account private keys | Critical | Derived in memory from the mnemonic only when signing; never persisted |
+| Imported private keys | Critical | Inside the AES-256-GCM encrypted vault (schema v2); decrypted in memory only to sign or after re-authentication to reveal |
 | Account labels, settings, activity | Low / privacy | AsyncStorage, plaintext |
 | Signing keystore (release builds) | Critical for distribution | Outside the repo / GitHub Actions secrets only |
 
@@ -36,12 +37,22 @@ not a substitute for an independent audit — none has been performed.
   (`shadow-broker-wallet:vault:v1`, `shadow-broker-wallet:dek-wrap:v1`), so a
   ciphertext cannot be replayed in another context.
 - **Stored in AsyncStorage:**
-  - `sbw.vault.v1` — `{ iv, data }` of the encrypted vault JSON (mnemonic,
-    accounts, labels, wallet name, creation date, word count).
+  - `sbw.vault.v1` — `{ iv, data }` of the encrypted vault JSON. v1.1.0 uses
+    schema v2: `{ version: 2, mnemonic | null, accounts: [{ id, kind, label,
+    index? , privateKey? }], activeAccountId, walletName, createdAt, wordCount }`.
+    Imported private keys exist only inside this ciphertext. The storage key and
+    AAD string kept their v1 names for upgrade compatibility; a v1 payload is
+    migrated to v2 in memory on read.
   - `sbw.vault.meta.v1` — `{ version, unlockMode, createdAt, kdf?, wrappedDek? }`.
     Plaintext metadata only; in PIN mode also the salt and wrapped DEK.
-- The plaintext mnemonic, DEK and private keys are never written to AsyncStorage,
-  logs, crash reports or any remote service.
+- The plaintext mnemonic, DEK and private keys (HD or imported) are never written
+  to AsyncStorage in plaintext, logs, crash reports or any remote service.
+- **Migration:** a v1.0.0 vault (`version: 1`, mnemonic only) is accepted by
+  `validateVaultData`, mapped to the v2 account shape (`hd:<index>` ids,
+  `activeAccountId`), and its default wallet name is updated to
+  `SHADOWLYNX WALLET`. The DEK, AAD constants, storage keys and Keystore
+  service names are unchanged, so an in-place app update keeps the same vault
+  and unlock credentials.
 
 ### Unlock modes
 
@@ -74,7 +85,7 @@ not a substitute for an independent audit — none has been performed.
    as `WRONG_PIN`. The PIN is never stored or compared directly.
 5. Changing the PIN re-wraps the same DEK; the vault ciphertext is not
    re-encrypted. Switching between modes also keeps the same vault and DEK.
-6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.0.0:
+6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.1.0:
    online guessing on the device is limited only by PBKDF2 cost and by the
    attacker needing the Keystore pepper (which on a non-compromised device
    cannot be extracted). This is a known limitation; see § 7.
@@ -84,8 +95,8 @@ Keychain entries.
 
 ## 4. Keys in memory and lifecycle
 
-- Unlocking decrypts the vault in memory and holds the DEK and mnemonic in React
-  state while unlocked. On lock/reset the state is discarded; JS garbage
+- Unlocking decrypts the vault in memory and holds the DEK, mnemonic (if any)
+  and vault data (including imported private keys) in memory while unlocked. On lock/reset the state is discarded; JS garbage
   collection is not guaranteed to zero memory, which is normal for managed
   runtimes.
 - **Auto-lock:** when the app goes to the background (`AppState` change to
@@ -94,9 +105,11 @@ Keychain entries.
   `WalletContext`.
 - **Screenshots:** `MainActivity` sets `FLAG_SECURE`, preventing screenshots,
   screen recording and thumbnails in the recent-apps switcher.
-- **Reveal secret:** showing the recovery phrase requires explicit navigation,
-  confirmation and re-authentication (device auth or PIN), and the screen warns
-  that anyone seeing it controls the funds.
+- **Reveal secret:** showing the recovery phrase or active account private key
+  requires explicit navigation, confirmation and re-authentication (device auth
+  or PIN), and the screen warns that anyone seeing it controls the funds.
+  Private-key-only wallets hide the recovery-phrase action; the reveal flow
+  refuses `authorizeMnemonic` when `mnemonic` is null.
 
 ## 5. Transactions
 
@@ -106,7 +119,10 @@ Keychain entries.
   amount, balance or `minOut`.
 - **Local signing.** Transactions are legacy type-0 (BSC standard) built and
   signed with ethers v6 `Wallet.signTransaction` using the private key derived
-  on demand; nothing is sent to a signing service.
+  on demand for HD accounts or read from the authorized encrypted vault for
+  imported accounts; nothing is sent to a signing service. Every signing call
+  re-authenticates and resolves the account by its stable id (`hd:<index>` or
+  `pk:<lowercase address>`).
 - **Chain guard.** `RpcClient` validates `eth_chainId` on each endpoint and
   fails over on mismatch. Immediately before signing, the app calls
   `assertChainMatches(expected, reported)` and refuses to sign if the RPC
@@ -143,14 +159,15 @@ Keychain entries.
 | Malware on a non-rooted device | App sandbox, `FLAG_SECURE`, Keystore-bound keys | Accessibility services / screen readers could observe an unlocked screen; overlay attacks |
 | Rooted / compromised device | None — the OS is untrusted | All bets off; Keystore may be bypassed |
 | Offline brute force of PIN after extracting app data | PBKDF2 150k + 256-bit Keystore pepper (must also be extracted) | On rooted devices or with a hardware extract, a 6-digit PIN (10^6 space) is weak; use device-auth mode or a strong device lock |
-| Online PIN brute force in the app UI | None in v1.0.0 (no rate limit) | Should be added; keep device-auth mode |
+| Online PIN brute force in the app UI | None in v1.1.0 (no rate limit) | Should be added; keep device-auth mode |
 | Malicious RPC node | Multi-endpoint failover, chain-ID check, on-chain swap verification, `minOut` | Censorship, stale balances, misleading fee estimates |
 | Phishing / address swap | EIP-55 checksum validation, confirmation sheet, QR parsing limited to addresses | User error / clipboard malware |
 | Supply-chain (npm dependency) | Pinned versions in `package-lock.json`, tests with mocked natives | 5 known npm audit advisories reported at build time; not yet triaged |
 | Build/release compromise | Keystore never committed; CI secrets; APK + SHA-256 published; optional certificate fingerprint pin in workflow | GitHub account / secret compromise |
-| Recovery phrase disclosure | Never logged or sent; reveal requires re-auth; screenshots blocked | User copying it into an insecure place |
+| Recovery phrase / private key disclosure | Never logged or sent; reveal requires re-auth; screenshots blocked; imported keys live only in the encrypted vault | User copying a phrase or key into an insecure place, or losing an offline private-key backup |
+| Imported key pasted into the app | Validated locally, never logged, encrypted before leaving memory; field masked by default and cleared on close/success | Clipboard history or a compromised keyboard / OS can observe pasted secrets |
 
-## 8. Out of scope for v1.0.0
+## 8. Out of scope for v1.1.0
 
 - iOS.
 - Secure enclave attestation / anti-tamper / root detection.
@@ -162,11 +179,13 @@ Keychain entries.
 
 ## 9. Verification quick reference
 
-- Tests: `npm test -- --runInBand` (88 tests across 7 suites at v1.0.0;
-  mocks only, no network, public BIP-39 vector).
+- Tests: `npm test -- --runInBand` (101 tests across 8 suites at v1.1.0;
+  mocks only, no network, public BIP-39 / private-key test vectors).
 - Type-check and lint: `npm run typecheck && npm run lint`.
-- Release signature: `apksigner verify --print-certs SHADOW-BROKER-WALLET.apk`.
+- Release signature: `apksigner verify --print-certs SHADOWLYNX-WALLET.apk`.
 - Keys touched by the app in Android Keystore:
   - `com.shadowbroker.wallet.dek` — device-auth mode
   - `com.shadowbroker.wallet.pepper` — PIN mode
-  Neither name exists for any other purpose.
+  Neither name exists for any other purpose. They intentionally keep the
+  `shadowbroker` prefix so v1.0.0 Keystore entries remain readable after an
+  in-place update.

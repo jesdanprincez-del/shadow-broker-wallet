@@ -47,6 +47,6 @@
       <path d="M352 168 C334 130 296 108 252 108 C188 108 140 146 140 198 C140 244 178 266 238 280 L272 288 C314 298 348 312 348 354 C348 398 306 428 250 428 C198 428 158 408 130 374" stroke="url(#l2steel)" stroke-width="52" />
     </g>
   </g></g>
-    <text x="320" y="520" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="42" letter-spacing="10" fill="#F3F6FA">SHADOW BROKER</text>
-    <text x="320" y="562" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="600" font-size="19" letter-spacing="12" fill="#E8B44A">SELF-CUSTODY WALLET</text>
+    <text x="320" y="520" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="44" letter-spacing="7" fill="#F3F6FA">SHADOWLYNX</text>
+    <text x="320" y="564" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="600" font-size="21" letter-spacing="16" fill="#E8B44A">WALLET</text>
   </svg>

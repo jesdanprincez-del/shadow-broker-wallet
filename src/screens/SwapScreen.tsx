@@ -537,7 +537,7 @@ export function SwapScreen() {
         }
         setExecStage('Authenticate to approve…');
         const pkApprove = await wallet.authorizePrivateKey(
-          account.index,
+          account.id,
           `Approve ${tokenIn.symbol} for PancakeSwap V2`,
         );
         setExecStage('Approve in your wallet…');
@@ -619,7 +619,7 @@ export function SwapScreen() {
 
       setExecStage('Authenticate to swap…');
       const pkSwap = await wallet.authorizePrivateKey(
-        account.index,
+        account.id,
         `Swap ${tokenIn.symbol} for ${tokenOut.symbol} on PancakeSwap V2`,
       );
       setExecStage('Swap in your wallet…');

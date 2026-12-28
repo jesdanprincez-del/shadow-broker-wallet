@@ -574,12 +574,14 @@ export function ToggleRow({
   value,
   onValueChange,
   tone,
+  testID,
 }: {
   title: string;
   subtitle?: string;
   value: boolean;
   onValueChange: (next: boolean) => void;
   tone?: string;
+  testID?: string;
 }) {
   const { colors } = useTheme();
   return (
@@ -593,6 +595,8 @@ export function ToggleRow({
         ) : null}
       </View>
       <Switch
+        testID={testID}
+        accessibilityLabel={title}
         value={value}
         onValueChange={onValueChange}
         trackColor={{ false: colors.surfaceHigh, true: colors.accent }}

@@ -16,8 +16,10 @@ import {
   resetVaultStorage,
   unlockWithBiometric,
   unlockWithPin,
+  validateVaultData,
   verifyPin,
   type EncryptedValue,
+  type LegacyVaultDataV1,
   type VaultData,
 } from '../vault';
 import { STORAGE_KEYS, readJson, removeKey, writeJson } from '../storage';
@@ -29,11 +31,53 @@ const keychain = Keychain as any;
 const TEST_PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
 const DATA: VaultData = {
+  version: 2,
+  mnemonic: TEST_PHRASE,
+  accounts: [{ id: 'hd:0', kind: 'hd', index: 0, label: 'Account 1' }],
+  activeAccountId: 'hd:0',
+  walletName: 'SHADOWLYNX WALLET',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  wordCount: 12,
+};
+
+// Same public test vector's account 0 private key / address.
+const TEST_PRIVATE_KEY = '0x1ab42cc412b618bdea3a599e3c9bae199ebf030895b039e9db1e30dafb12b727';
+const TEST_ADDRESS = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
+
+const LEGACY_V1: LegacyVaultDataV1 = {
   version: 1,
   mnemonic: TEST_PHRASE,
-  accounts: [{ index: 0, label: 'Account 1' }],
-  activeIndex: 0,
+  accounts: [
+    { index: 0, label: 'Account 1' },
+    { index: 2, label: 'Trading' },
+  ],
+  activeIndex: 2,
   walletName: 'Shadow Broker Wallet',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  wordCount: 12,
+};
+
+const PK_ONLY: VaultData = {
+  version: 2,
+  mnemonic: null,
+  accounts: [
+    { id: `pk:${TEST_ADDRESS.toLowerCase()}`, kind: 'privateKey', label: 'Imported Account 1', privateKey: TEST_PRIVATE_KEY },
+  ],
+  activeAccountId: `pk:${TEST_ADDRESS.toLowerCase()}`,
+  walletName: 'SHADOWLYNX WALLET',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  wordCount: 0,
+};
+
+const MIXED: VaultData = {
+  version: 2,
+  mnemonic: TEST_PHRASE,
+  accounts: [
+    { id: 'hd:0', kind: 'hd', index: 0, label: 'Account 1' },
+    { id: `pk:${TEST_ADDRESS.toLowerCase()}`, kind: 'privateKey', label: 'Imported Account 1', privateKey: TEST_PRIVATE_KEY },
+  ],
+  activeAccountId: `pk:${TEST_ADDRESS.toLowerCase()}`,
+  walletName: 'SHADOWLYNX WALLET',
   createdAt: '2026-01-01T00:00:00.000Z',
   wordCount: 12,
 };
@@ -223,6 +267,108 @@ describe('biometric vault (Android Keystore-protected DEK)', () => {
     expect(await readVaultMeta()).toBeNull();
     expect(await AsyncStorage.getItem(STORAGE_KEYS.VAULT)).toBeNull();
     expect(keychain.__entries().size).toBe(0);
+  });
+});
+
+describe('vault schema v2: migration and private-key accounts', () => {
+  it('migrates a v1.0.0 payload into v2 ids, keeping accounts and custom names', () => {
+    const migrated = validateVaultData(LEGACY_V1);
+    expect(migrated).toEqual({
+      version: 2,
+      mnemonic: TEST_PHRASE,
+      accounts: [
+        { id: 'hd:0', kind: 'hd', index: 0, label: 'Account 1' },
+        { id: 'hd:2', kind: 'hd', index: 2, label: 'Trading' },
+      ],
+      activeAccountId: 'hd:2',
+      // v1.0.0's default name is updated to the new brand.
+      walletName: 'SHADOWLYNX WALLET',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      wordCount: 12,
+    });
+
+    const custom = validateVaultData({ ...LEGACY_V1, activeIndex: 0, walletName: 'My Savings' });
+    expect(custom.walletName).toBe('My Savings');
+    expect(custom.activeAccountId).toBe('hd:0');
+  });
+
+  it('unlocks an encrypted v1.0.0 vault and returns migrated v2 data', async () => {
+    // Simulates a vault written by v1.0.0 using the same storage encryption/AAD.
+    await createVaultStorage(LEGACY_V1 as unknown as VaultData, { unlockMode: 'pin', pin: '123456' });
+    const unlocked = await unlockWithPin('123456');
+    expect(unlocked.data.version).toBe(2);
+    expect(unlocked.data.mnemonic).toBe(TEST_PHRASE);
+    expect(unlocked.data.accounts.map(a => a.id)).toEqual(['hd:0', 'hd:2']);
+    expect(unlocked.data.activeAccountId).toBe('hd:2');
+    expect(unlocked.data.walletName).toBe('SHADOWLYNX WALLET');
+  });
+
+  it('stores and unlocks a private-key-only vault without leaking the key to AsyncStorage', async () => {
+    const created = await createVaultStorage(PK_ONLY, { unlockMode: 'pin', pin: '123456' });
+    expect(created.data).toEqual(PK_ONLY);
+    const dump = JSON.stringify(storage.__dump());
+    expect(dump).not.toContain('1ab42cc412b618bd');
+    expect(dump).not.toContain('abandon');
+
+    const unlocked = await unlockWithPin('123456');
+    expect(unlocked.data).toEqual(PK_ONLY);
+    expect(unlocked.data.mnemonic).toBeNull();
+    expect(unlocked.data.wordCount).toBe(0);
+    expect(unlocked.data.accounts[0]).toMatchObject({
+      kind: 'privateKey',
+      label: 'Imported Account 1',
+      privateKey: TEST_PRIVATE_KEY,
+    });
+  });
+
+  it('stores mixed HD and imported private-key accounts and keeps the active id', async () => {
+    await createVaultStorage(MIXED, { unlockMode: 'biometric' });
+    const unlocked = await unlockWithBiometric();
+    expect(unlocked.data).toEqual(MIXED);
+    expect(unlocked.data.activeAccountId).toBe(`pk:${TEST_ADDRESS.toLowerCase()}`);
+    expect(JSON.stringify(storage.__dump())).not.toContain('1ab42cc412b618bd');
+  });
+
+  it('rejects a derived account in a wallet with no recovery phrase', () => {
+    expect(() =>
+      validateVaultData({
+        ...PK_ONLY,
+        accounts: [{ id: 'hd:0', kind: 'hd', index: 0, label: 'Account 1' }],
+        activeAccountId: 'hd:0',
+      }),
+    ).toThrow(expect.objectContaining({ code: 'CORRUPT' }));
+  });
+
+  it('rejects invalid, mismatched or duplicate imported private keys', () => {
+    expect(() =>
+      validateVaultData({
+        ...PK_ONLY,
+        accounts: [{ id: `pk:${TEST_ADDRESS.toLowerCase()}`, kind: 'privateKey', label: 'X', privateKey: '0x1234' }],
+      }),
+    ).toThrow(expect.objectContaining({ code: 'CORRUPT' }));
+
+    expect(() =>
+      validateVaultData({
+        ...PK_ONLY,
+        accounts: [{ id: 'pk:0x0000000000000000000000000000000000000000', kind: 'privateKey', label: 'X', privateKey: TEST_PRIVATE_KEY }],
+      }),
+    ).toThrow(expect.objectContaining({ code: 'CORRUPT' }));
+
+    expect(() =>
+      validateVaultData({
+        ...PK_ONLY,
+        accounts: [
+          PK_ONLY.accounts[0],
+          { ...PK_ONLY.accounts[0], label: 'Duplicate' },
+        ],
+      }),
+    ).toThrow(expect.objectContaining({ code: 'CORRUPT' }));
+  });
+
+  it('rejects an active account id that is not in the wallet', () => {
+    expect(() => validateVaultData({ ...PK_ONLY, activeAccountId: 'pk:missing' })).toThrow(
+      expect.objectContaining({ code: 'CORRUPT' }),
+    );
   });
 });
 

@@ -50,7 +50,7 @@
       <path d="M352 168 C334 130 296 108 252 108 C188 108 140 146 140 198 C140 244 178 266 238 280 L272 288 C314 298 348 312 348 354 C348 398 306 428 250 428 C198 428 158 408 130 374" stroke="url(#g2steel)" stroke-width="52" />
     </g>
   </g></g>
-    <text x="640" y="222" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="54" letter-spacing="4" fill="#F3F6FA">SHADOW BROKER</text>
+    <text x="640" y="222" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="58" letter-spacing="6" fill="#F3F6FA">SHADOWLYNX</text>
     <text x="640" y="276" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="600" font-size="26" letter-spacing="12" fill="#E8B44A">WALLET</text>
     <text x="640" y="334" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" fill="#8C9BB0">Self-custody · BNB Smart Chain · BEP-20</text>
   </svg>

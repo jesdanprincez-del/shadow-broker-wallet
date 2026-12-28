@@ -1,16 +1,23 @@
 # Backup and Recovery
 
-## The one backup that matters: your recovery phrase
+## What to back up
 
-Shadow Broker Wallet is self-custody software. Your 12- or 24-word BIP-39
-recovery phrase (sometimes called the seed phrase) controls every account in the
-wallet and every chain it can derive keys for. It is generated on your device
-with secure randomness and is stored only inside the encrypted vault on that
-device.
+SHADOWLYNX WALLET is self-custody software with two kinds of accounts:
 
-> Anyone who has your recovery phrase can move your funds. Anyone who asks for
-> it — "support", a website, a wallet "migration" tool — is trying to steal from
-> you. No legitimate app update or unlock requires the phrase.
+- **HD accounts** (created or restored from a recovery phrase) are backed up by
+  your **12- or 24-word BIP-39 recovery phrase** (sometimes called the seed
+  phrase). It controls every HD account derived from it on every chain.
+- **Imported private-key accounts** are controlled by their own **raw private
+  key**. They are **not** derived from and **not** backed up by any recovery
+  phrase. Each imported key is stored only inside the encrypted vault on the
+  device where you imported it.
+
+A wallet created via **Import private key** has no recovery phrase at all. In
+every case, back up every secret that controls funds offline yourself.
+
+> Anyone who has your recovery phrase or a private key can move funds. Anyone
+> who asks for them — "support", a website, a wallet "migration" tool — is trying
+> to steal from you. No legitimate app update or unlock requires either.
 
 ### Creating a backup
 
@@ -29,6 +36,17 @@ device.
    password manager or password field other than the official wallet restore
    screen.
 
+### Backing up an imported private key
+
+1. Open **Settings → Reveal private key** (or Accounts → select the imported
+   account → Settings) and authenticate again.
+2. Write the 64-hex-character key down by hand or store it on an offline metal
+   or paper backup, exactly as shown. Never screenshot it or send it through
+   chat, email or cloud notes.
+3. Verify the backup by restoring it later on testnet and comparing the address.
+4. Treat every private key independently: loss of one key loses only that
+   account, but anyone holding it can spend that account's funds.
+
 ### What is NOT backed up
 
 The following live only on the device and cannot be recovered from the phrase:
@@ -37,7 +55,8 @@ The following live only on the device and cannot be recovered from the phrase:
 - favourite/hidden tokens, imported custom tokens, and per-token display
   precision,
 - currency, appearance and other settings,
-- the local activity journal (transaction history sent from this app).
+- the local activity journal (transaction history sent from this app),
+- **imported private-key accounts** (back up each private key separately).
 
 You can re-import custom tokens by contract address and re-add labels after
 recovery. On-chain balances, tokens and transactions come back from the
@@ -49,8 +68,10 @@ it) and restore from the phrase.
 
 ## Restoring
 
-1. Install Shadow Broker Wallet on the new/reset device.
-2. Choose **Import wallet**.
+### From a recovery phrase (HD accounts)
+
+1. Install SHADOWLYNX WALLET on the new/reset device.
+2. Choose **Import recovery phrase**.
 3. Enter the words in the exact order. 12, 15, 18, 21 and 24 words are accepted;
    extra spaces and line breaks are tolerated. The checksum is verified before
    the wallet is created.
@@ -61,12 +82,25 @@ it) and restore from the phrase.
    → **Add account** until the previous accounts reappear (account indexes are
    derived in order: `.../0`, `.../1`, `.../2`, …). Extra empty accounts can be
    added; they do not affect existing ones.
+6. To restore an imported private-key account, use **Accounts → Import private
+   key** (or choose **Import private key** during onboarding for a
+   private-key-only wallet) and enter the key. Check that the previewed address
+   matches the original account before using it.
+
+### From a private key only
+
+1. Install SHADOWLYNX WALLET on the new/reset device.
+2. Choose **Import private key**, paste the 64-hex-character key and confirm the
+   derived address matches.
+3. Choose an app PIN or device authentication. There is no recovery phrase for
+   this wallet; back up the key offline.
 
 ## If your device is lost or stolen
 
-- If someone else may know your recovery phrase, immediately move funds from a
-  clean device with a freshly generated phrase. Moving funds is the only way to
-  revoke access — a recovery phrase cannot be "changed".
+- If someone else may know your recovery phrase or any private key, immediately
+  move the affected funds from a clean device with freshly generated keys.
+  Moving funds is the only way to revoke access — a recovery phrase or private
+  key cannot be "changed".
 - If the phrase is safe, simply restore on a new device. The old vault remains
   encrypted on the old device and is protected by the Keystore / your PIN.
 - On the old device, if recovered, choose **Reset wallet** in Settings →
@@ -87,4 +121,7 @@ it) and restore from the phrase.
 - [ ] Never photographed, emailed, messaged, or stored in a cloud note.
 - [ ] Never entered into any website or non-wallet app.
 - [ ] Verified by test-restoring to a second device or another wallet.
-- [ ] Keystore, its passwords and the recovery phrase are stored separately.
+- [ ] Each imported private key backed up offline exactly, or moved to a fresh
+      wallet whose phrase you do back up.
+- [ ] Keystore, its passwords, recovery phrase and private-key backups are
+      stored separately.

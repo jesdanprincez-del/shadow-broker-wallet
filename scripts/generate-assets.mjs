@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Generates the original SHADOW BROKER brand assets:
+ * Generates the SHADOWLYNX WALLET brand assets:
  *   assets/brand/*.svg + *.png
  *   android/app/src/main/res/mipmap-xxxhdpi/ic_launcher*.png
  *   android/app/src/main/res/drawable-nodpi/splash_logo.png
@@ -100,8 +100,8 @@ function lockupSvg(withTagline = true) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 640 640">
     ${defs('l')}
     <g transform="translate(320 250) scale(0.72) translate(-256 -256)">${mark('l2')}</g>
-    <text x="320" y="520" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="42" letter-spacing="10" fill="#F3F6FA">SHADOW BROKER</text>
-    ${withTagline ? `<text x="320" y="562" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="600" font-size="19" letter-spacing="12" fill="#E8B44A">SELF-CUSTODY WALLET</text>` : ''}
+    <text x="320" y="520" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="44" letter-spacing="7" fill="#F3F6FA">SHADOWLYNX</text>
+    ${withTagline ? `<text x="320" y="564" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="600" font-size="21" letter-spacing="16" fill="#E8B44A">WALLET</text>` : ''}
   </svg>`;
 }
 
@@ -112,7 +112,7 @@ function featureSvg() {
     <circle cx="150" cy="90" r="260" fill="#E8B44A" opacity="0.07"/>
     <circle cx="930" cy="440" r="240" fill="#4CC9F0" opacity="0.05"/>
     <g transform="translate(150 250) scale(0.56) translate(-256 -256)">${mark('g2')}</g>
-    <text x="640" y="222" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="54" letter-spacing="4" fill="#F3F6FA">SHADOW BROKER</text>
+    <text x="640" y="222" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="58" letter-spacing="6" fill="#F3F6FA">SHADOWLYNX</text>
     <text x="640" y="276" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="600" font-size="26" letter-spacing="12" fill="#E8B44A">WALLET</text>
     <text x="640" y="334" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" fill="#8C9BB0">Self-custody · BNB Smart Chain · BEP-20</text>
   </svg>`;

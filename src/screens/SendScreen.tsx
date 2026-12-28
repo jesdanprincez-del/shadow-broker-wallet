@@ -287,7 +287,7 @@ export function SendScreen({ params }: { params?: Record<string, unknown> }) {
     setSendError(null);
     try {
       const amountLabel = formatTokenAmount(preview.raw, token.decimals, precisionFor(token) ?? Math.min(token.decimals, 8));
-      const privateKey = await wallet.authorizePrivateKey(account.index, `Send ${amountLabel} ${token.symbol} on ${chain.shortName}`);
+      const privateKey = await wallet.authorizePrivateKey(account.id, `Send ${amountLabel} ${token.symbol} on ${chain.shortName}`);
       const rpc = getRpc(chain.chainId);
       const res = await signAndBroadcast(rpc, privateKey, chain.chainId, {
         to: preview.callTo,

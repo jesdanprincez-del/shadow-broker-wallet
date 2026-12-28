@@ -4,6 +4,8 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { decodeBase64, encodeBase64, randomBytes, toUtf8Bytes, toUtf8String } from 'ethers';
 import * as Keychain from 'react-native-keychain';
 import { STORAGE_KEYS, readJson, removeKey, writeJson } from './storage';
+import { DEFAULT_WALLET_NAME } from './config';
+import { hdAccountId, privateKeyAccountId, validatePrivateKey } from './wallet';
 
 export type UnlockMode = 'biometric' | 'pin';
 
@@ -13,6 +15,9 @@ export const PIN_LENGTH = 6;
  * compromising the device keystore first. */
 export const KDF_ITERATIONS = 150_000;
 
+// These service names, storage keys and AAD strings are intentionally kept
+// stable across the SHADOWLYNX WALLET rebrand so vaults created by v1.0.0
+// continue to decrypt and Keystore entries keep working after an in-place update.
 const DEK_SERVICE = 'com.shadowbroker.wallet.dek';
 const PEPPER_SERVICE = 'com.shadowbroker.wallet.pepper';
 
@@ -40,20 +45,42 @@ export class VaultError extends Error {
   }
 }
 
+export type VaultAccountKind = 'hd' | 'privateKey';
+
 export interface VaultAccountRecord {
-  index: number;
+  /** Stable id: `hd:<index>` for derived accounts, `pk:<lowercase address>` for imported keys. */
+  id: string;
+  kind: VaultAccountKind;
   label: string;
+  /** BIP-44 account index. Present only when kind === 'hd'. */
+  index?: number;
+  /** Imported raw private key. Present only when kind === 'privateKey' and only ever stored inside the encrypted vault. */
+  privateKey?: string;
 }
 
 /** The sensitive payload. Only ever stored encrypted. */
 export interface VaultData {
+  /** Schema version 2 adds imported private-key accounts and private-key-only wallets. */
+  version: 2;
+  /** BIP-39 recovery phrase for derived accounts, or null for a private-key-only wallet. */
+  mnemonic: string | null;
+  accounts: VaultAccountRecord[];
+  activeAccountId: string;
+  walletName: string;
+  createdAt: string;
+  /** Number of words in the recovery phrase, or 0 when there is no phrase. */
+  wordCount: number;
+}
+
+/** On-disk vault schema written by v1.0.0. Migrated on read, never written again. */
+export interface LegacyVaultDataV1 {
   version: 1;
   mnemonic: string;
-  accounts: VaultAccountRecord[];
+  accounts: Array<{ index: number; label: string }>;
   activeIndex: number;
   walletName: string;
   createdAt: string;
-  wordCount: number;
+  wordCount?: number;
 }
 
 export interface EncryptedValue {
@@ -173,22 +200,26 @@ async function keychainGet(service: string, protect: boolean, promptTitle: strin
   }
 }
 
-export function validateVaultData(raw: unknown): VaultData {
-  const data = raw as VaultData;
+function corrupt(message: string): never {
+  throw new VaultError('CORRUPT', message);
+}
+
+/** Upgrade a v1.0.0 vault (recovery-phrase accounts only) to the v2 shape. */
+function migrateVaultV1(raw: any): VaultData {
   if (
-    !data ||
-    data.version !== 1 ||
-    typeof data.mnemonic !== 'string' ||
-    data.mnemonic.split(' ').length < 12 ||
-    !Array.isArray(data.accounts) ||
-    data.accounts.length === 0 ||
-    typeof data.walletName !== 'string' ||
-    typeof data.createdAt !== 'string'
+    !raw ||
+    typeof raw.mnemonic !== 'string' ||
+    raw.mnemonic.split(' ').length < 12 ||
+    !Array.isArray(raw.accounts) ||
+    raw.accounts.length === 0 ||
+    typeof raw.walletName !== 'string' ||
+    typeof raw.createdAt !== 'string'
   ) {
-    throw new VaultError('CORRUPT', 'Wallet data is unreadable or corrupted');
+    corrupt('Wallet data is unreadable or corrupted');
   }
   const indexes = new Set<number>();
-  for (const account of data.accounts) {
+  const accounts: VaultAccountRecord[] = [];
+  for (const account of raw.accounts) {
     if (
       !account ||
       !Number.isInteger(account.index) ||
@@ -196,14 +227,139 @@ export function validateVaultData(raw: unknown): VaultData {
       typeof account.label !== 'string' ||
       indexes.has(account.index)
     ) {
-      throw new VaultError('CORRUPT', 'Wallet account list is corrupted');
+      corrupt('Wallet account list is corrupted');
     }
     indexes.add(account.index);
+    accounts.push({
+      id: hdAccountId(account.index),
+      kind: 'hd',
+      label: account.label,
+      index: account.index,
+    });
   }
-  if (!indexes.has(data.activeIndex)) {
-    throw new VaultError('CORRUPT', 'Active account is missing from the wallet');
+  if (!Number.isInteger(raw.activeIndex) || !indexes.has(raw.activeIndex)) {
+    corrupt('Active account is missing from the wallet');
   }
-  return data;
+  const wordCount =
+    Number.isInteger(raw.wordCount) && raw.wordCount > 0
+      ? raw.wordCount
+      : raw.mnemonic.split(' ').length;
+  return {
+    version: 2,
+    mnemonic: raw.mnemonic,
+    accounts,
+    activeAccountId: hdAccountId(raw.activeIndex),
+    // The v1.0.0 default name is upgraded to the new brand; custom names are kept.
+    walletName: raw.walletName === 'Shadow Broker Wallet' ? DEFAULT_WALLET_NAME : raw.walletName,
+    createdAt: raw.createdAt,
+    wordCount,
+  };
+}
+
+export function validateVaultData(raw: unknown): VaultData {
+  const data = raw as any;
+  if (!data || typeof data !== 'object') {
+    corrupt('Wallet data is unreadable or corrupted');
+  }
+  if (data.version === 1) {
+    return migrateVaultV1(data);
+  }
+  if (data.version !== 2) {
+    corrupt('Wallet data is unreadable or corrupted');
+  }
+  const mnemonic: string | null = data.mnemonic === null ? null : data.mnemonic;
+  if (
+    mnemonic !== null &&
+    (typeof mnemonic !== 'string' || mnemonic.trim().split(/\s+/).length < 12)
+  ) {
+    corrupt('Wallet data is unreadable or corrupted');
+  }
+  if (!Array.isArray(data.accounts) || data.accounts.length === 0) {
+    corrupt('Wallet account list is corrupted');
+  }
+  const ids = new Set<string>();
+  const hdIndexes = new Set<number>();
+  const seenAddresses = new Set<string>();
+  const accounts: VaultAccountRecord[] = [];
+  for (const account of data.accounts) {
+    if (
+      !account ||
+      typeof account !== 'object' ||
+      typeof account.id !== 'string' ||
+      !account.id ||
+      typeof account.label !== 'string'
+    ) {
+      corrupt('Wallet account list is corrupted');
+    }
+    if (ids.has(account.id)) {
+      corrupt('Wallet account list is corrupted');
+    }
+    if (account.kind === 'hd') {
+      if (mnemonic === null) {
+        corrupt('Derived account has no recovery phrase');
+      }
+      if (
+        !Number.isInteger(account.index) ||
+        account.index < 0 ||
+        hdIndexes.has(account.index) ||
+        account.id !== hdAccountId(account.index)
+      ) {
+        corrupt('Wallet account list is corrupted');
+      }
+      hdIndexes.add(account.index);
+      ids.add(account.id);
+      accounts.push({
+        id: account.id,
+        kind: 'hd',
+        label: account.label,
+        index: account.index,
+      });
+      continue;
+    }
+    if (account.kind === 'privateKey') {
+      const check = validatePrivateKey(typeof account.privateKey === 'string' ? account.privateKey : '');
+      if (!check.valid || !check.normalized || !check.address) {
+        corrupt('An imported private key account is invalid');
+      }
+      const expectedId = privateKeyAccountId(check.address);
+      if (account.id !== expectedId || seenAddresses.has(check.address.toLowerCase())) {
+        corrupt('Wallet account list is corrupted');
+      }
+      seenAddresses.add(check.address.toLowerCase());
+      ids.add(expectedId);
+      accounts.push({
+        id: expectedId,
+        kind: 'privateKey',
+        label: account.label,
+        privateKey: check.normalized,
+      });
+      continue;
+    }
+    corrupt('Wallet account type is not supported');
+  }
+  if (typeof data.activeAccountId !== 'string' || !ids.has(data.activeAccountId)) {
+    corrupt('Active account is missing from the wallet');
+  }
+  if (typeof data.walletName !== 'string' || typeof data.createdAt !== 'string') {
+    corrupt('Wallet data is unreadable or corrupted');
+  }
+  let wordCount: number;
+  if (mnemonic === null) {
+    wordCount = 0;
+  } else if (Number.isInteger(data.wordCount) && data.wordCount > 0) {
+    wordCount = data.wordCount;
+  } else {
+    wordCount = mnemonic.trim().split(/\s+/).length;
+  }
+  return {
+    version: 2,
+    mnemonic,
+    accounts,
+    activeAccountId: data.activeAccountId,
+    walletName: data.walletName,
+    createdAt: data.createdAt,
+    wordCount,
+  };
 }
 
 export async function readVaultMeta(): Promise<VaultMeta | null> {
@@ -337,7 +493,7 @@ export async function unlockWithPin(pin: string): Promise<UnlockedVault> {
 }
 
 export async function unlockWithBiometric(
-  promptTitle = 'Unlock Shadow Broker Wallet',
+  promptTitle = 'Unlock SHADOWLYNX WALLET',
 ): Promise<UnlockedVault> {
   const meta = await readVaultMeta();
   if (!meta) {

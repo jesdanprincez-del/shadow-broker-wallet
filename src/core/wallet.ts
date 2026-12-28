@@ -1,4 +1,4 @@
-import { HDNodeWallet, Mnemonic, randomBytes } from 'ethers';
+import { HDNodeWallet, Mnemonic, Wallet, randomBytes } from 'ethers';
 
 export const DEFAULT_DERIVATION_PREFIX = "m/44'/60'/0'/0";
 
@@ -90,4 +90,55 @@ export function privateKeyFromRoot(root: HDNodeWallet, index = 0): string {
 
 export function defaultAccountLabel(index: number): string {
   return `Account ${index + 1}`;
+}
+
+export function hdAccountId(index: number): string {
+  return `hd:${index}`;
+}
+
+export function privateKeyAccountId(address: string): string {
+  return `pk:${address.toLowerCase()}`;
+}
+
+export interface PrivateKeyValidation {
+  valid: boolean;
+  /** 0x-prefixed, lowercase 32-byte hex key. Never log or persist unencrypted. */
+  normalized?: string;
+  /** Checksummed address derived from the key. */
+  address?: string;
+  error?: string;
+}
+
+/**
+ * Validate a raw secp256k1 private key (with or without a leading 0x) and
+ * derive its address. The key is never logged. Callers must store the returned
+ * key only inside the encrypted vault.
+ */
+export function validatePrivateKey(input: string): PrivateKeyValidation {
+  const raw = (input ?? '').trim();
+  if (!raw) {
+    return { valid: false, error: 'Enter a private key' };
+  }
+  const hex = raw.replace(/^0x/i, '');
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+    return {
+      valid: false,
+      error: 'A private key is 64 hexadecimal characters (32 bytes), with or without a leading 0x',
+    };
+  }
+  try {
+    const wallet = new Wallet(`0x${hex.toLowerCase()}`);
+    return { valid: true, normalized: wallet.privateKey, address: wallet.address };
+  } catch {
+    return { valid: false, error: 'That is not a valid secp256k1 private key' };
+  }
+}
+
+/** Derive the checksummed address for a validated private key. */
+export function privateKeyToAddress(privateKey: string): string {
+  const check = validatePrivateKey(privateKey);
+  if (!check.valid || !check.address) {
+    throw new Error(check.error ?? 'Invalid private key');
+  }
+  return check.address;
 }

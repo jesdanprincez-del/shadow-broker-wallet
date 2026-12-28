@@ -1,5 +1,5 @@
 /**
- * Shadow Broker Wallet — application root.
+ * SHADOWLYNX WALLET — application root.
  * Self-custody BNB Smart Chain wallet. All keys stay on-device.
  */
 
@@ -61,7 +61,7 @@ function Root() {
       <View style={[styles.splash, { backgroundColor: colors.bg }]}>
         <StatusBar barStyle={colors.dark ? 'light-content' : 'dark-content'} />
         <LogoMark size={84} />
-        <Text style={[styles.splashTitle, { color: colors.text }]}>SHADOW BROKER</Text>
+        <Text style={[styles.splashTitle, { color: colors.text }]}>SHADOWLYNX</Text>
         <Text style={[styles.splashSub, { color: colors.textMuted }]}>SELF-CUSTODY WALLET</Text>
         <View style={{ height: 26 }} />
         <Spinner size="small" color={colors.accent} />
@@ -154,7 +154,7 @@ function AppShell() {
         content = <TokenImportScreen key={route.key} />;
         break;
       case 'accounts':
-        content = <AccountsScreen key={route.key} />;
+        content = <AccountsScreen key={route.key} params={params} />;
         break;
       case 'security':
         content = <SecurityScreen key={route.key} />;

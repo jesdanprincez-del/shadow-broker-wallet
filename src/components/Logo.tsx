@@ -11,10 +11,10 @@ const SHIELD_INNER_D =
 const S_PATH =
   'M352 168 C334 130 296 108 252 108 C188 108 140 146 140 198 C140 244 178 266 238 280 L272 288 C314 298 348 312 348 354 C348 398 306 428 250 428 C198 428 158 408 130 374';
 
-/** In-app rendering of the original SHADOW BROKER mark (shield, steel S, gold accent). */
+/** In-app rendering of the SHADOWLYNX WALLET mark (shield, steel S, gold accent). */
 export function LogoMark({ size = 56 }: { size?: number }) {
   const rawId = useId();
-  const id = 'sb' + rawId.replace(/[^a-zA-Z0-9]/g, '');
+  const id = 'sl' + rawId.replace(/[^a-zA-Z0-9]/g, '');
   return (
     <Svg width={size} height={size} viewBox="0 0 512 512">
       <Defs>
@@ -75,11 +75,11 @@ interface LogoLockupProps {
   showTagline?: boolean;
 }
 
-/** Logo mark plus the SHADOW BROKER wordmark, theme-aware for light/dark surfaces. */
+/** Logo mark plus the SHADOWLYNX wordmark, theme-aware for light/dark surfaces. */
 export function LogoLockup({ size = 'md', align = 'row', showTagline = false }: LogoLockupProps) {
   const { colors } = useTheme();
   const markSize = size === 'lg' ? 88 : size === 'md' ? 44 : 32;
-  const titleSize = size === 'lg' ? 28 : size === 'md' ? 16 : 13;
+  const titleSize = size === 'lg' ? 27 : size === 'md' ? 16 : 13;
   const subSize = size === 'lg' ? 12 : 10;
 
   return (
@@ -95,11 +95,11 @@ export function LogoLockup({ size = 'md', align = 'row', showTagline = false }: 
           style={{
             fontFamily: fonts.displayBold,
             fontSize: titleSize,
-            letterSpacing: titleSize * 0.16,
+            letterSpacing: titleSize * 0.14,
             color: colors.text,
           }}
         >
-          SHADOW BROKER
+          SHADOWLYNX
         </Text>
         <Text
           style={{

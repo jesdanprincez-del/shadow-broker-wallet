@@ -1,7 +1,10 @@
 # Release Runbook
 
-This document covers cutting a signed release of Shadow Broker Wallet, both
-locally and through GitHub Actions.
+This document covers cutting a signed release of SHADOWLYNX WALLET, both
+locally and through GitHub Actions. The existing v1.0.0 release keystore
+(`shadow-broker-wallet-release.jks`) and Android application ID
+(`com.shadowbroker.wallet`) are intentionally kept so v1.1.0+ installs as an
+in-place update.
 
 ## 0. One-time prerequisites
 
@@ -22,7 +25,7 @@ keytool -genkeypair -v \
   -alias shadow-broker \
   -keyalg RSA -keysize 4096 -validity 10000 \
   -storetype PKCS12 \
-  -dname "CN=Shadow Broker Wallet, OU=Release, O=Shadow Broker, L=, ST=, C="
+  -dname "CN=SHADOWLYNX WALLET, OU=Release, O=SHADOWLYNX, L=, ST=, C="
 chmod 600 ~/keystores/shadow-broker-wallet-release.jks
 sha256sum ~/keystores/shadow-broker-wallet-release.jks
 ```
@@ -58,7 +61,7 @@ them in shell history or files inside the repo.
 Edit:
 
 - `android/app/build.gradle` → `versionCode` (increment by 1) and `versionName`
-  (e.g. `"1.0.1"`).
+  (e.g. `"1.1.0"`).
 - `src/core/config.ts` → `APP_VERSION` (displayed in Settings → About).
 - `package.json` → `version`.
 - `README.md` / `docs/SECURITY_MODEL.md` version mentions if needed.
@@ -67,7 +70,7 @@ Commit:
 
 ```bash
 git add -A
-git commit -m "Release v1.0.1"
+git commit -m "Release v1.1.0"
 ```
 
 ## 2. Local verification
@@ -92,8 +95,8 @@ cd android
 cd ..
 
 APK=android/app/build/outputs/apk/release/app-release.apk
-cp "$APK" /path/outside/repo/SHADOW-BROKER-WALLET.apk
-sha256sum /path/outside/repo/SHADOW-BROKER-WALLET.apk > /path/outside/repo/SHADOW-BROKER-WALLET.apk.sha256
+cp "$APK" /path/outside/repo/SHADOWLYNX-WALLET.apk
+sha256sum /path/outside/repo/SHADOWLYNX-WALLET.apk > /path/outside/repo/SHADOWLYNX-WALLET.apk.sha256
 ```
 
 If the signing variables are missing, Gradle **fails** the release build on
@@ -104,9 +107,9 @@ Verify the APK:
 
 ```bash
 "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs \
-  /path/outside/repo/SHADOW-BROKER-WALLET.apk
+  /path/outside/repo/SHADOWLYNX-WALLET.apk
 "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging \
-  /path/outside/repo/SHADOW-BROKER-WALLET.apk | head -5
+  /path/outside/repo/SHADOWLYNX-WALLET.apk | head -5
 ```
 
 Check: `package: name='com.shadowbroker.wallet'`, `versionCode`, `versionName`,
@@ -128,14 +131,14 @@ Then either:
 **A. Tag push (recommended)**
 
 ```bash
-git tag -a v1.0.1 -m "Shadow Broker Wallet v1.0.1"
-git push origin v1.0.1
+git tag -a v1.1.0 -m "SHADOWLYNX WALLET v1.1.0"
+git push origin v1.1.0
 ```
 
 **B. Manual run**
 
 GitHub → Actions → **Android Release APK** → *Run workflow* → branch `main`,
-tag `v1.0.1`. The tag must already exist on the selected commit (use
+tag `v1.1.0`. The tag must already exist on the selected commit (use
 `--verify-tag` is applied to `gh release create`; for manual dispatch ensure the
 tag was pushed first).
 
@@ -151,8 +154,8 @@ The workflow `.github/workflows/android-release.yml`:
 4. Decodes `ANDROID_KEYSTORE_BASE64` to `$RUNNER_TEMP/release.keystore`
    (outside the checkout), builds `:app:assembleRelease` with
    `SBW_RELEASE_*` env vars.
-5. Copies the APK to `SHADOW-BROKER-WALLET.apk`, writes
-   `SHADOW-BROKER-WALLET.apk.sha256`, checks the signature and compares the
+5. Copies the APK to `SHADOWLYNX-WALLET.apk`, writes
+   `SHADOWLYNX-WALLET.apk.sha256`, checks the signature and compares the
    certificate SHA-256 with `ANDROID_CERT_SHA256` when that secret is set
    (case-insensitive; colons/dashes and plain hex are both accepted).
 6. Deletes the temporary keystore in an `if: always()` step.
@@ -163,12 +166,12 @@ The workflow `.github/workflows/android-release.yml`:
 ## 5. Verify the published release
 
 ```bash
-TAG=v1.0.1
-curl -L -o SHADOW-BROKER-WALLET.apk \
-  "https://github.com/OWNER/REPO/releases/download/$TAG/SHADOW-BROKER-WALLET.apk"
-curl -L -o SHADOW-BROKER-WALLET.apk.sha256 \
-  "https://github.com/OWNER/REPO/releases/download/$TAG/SHADOW-BROKER-WALLET.apk.sha256"
-sha256sum -c SHADOW-BROKER-WALLET.apk.sha256
+TAG=v1.1.0
+curl -L -o SHADOWLYNX-WALLET.apk \
+  "https://github.com/OWNER/REPO/releases/download/$TAG/SHADOWLYNX-WALLET.apk"
+curl -L -o SHADOWLYNX-WALLET.apk.sha256 \
+  "https://github.com/OWNER/REPO/releases/download/$TAG/SHADOWLYNX-WALLET.apk.sha256"
+sha256sum -c SHADOWLYNX-WALLET.apk.sha256
 ```
 
 Confirm the certificate fingerprint matches previous releases and the release

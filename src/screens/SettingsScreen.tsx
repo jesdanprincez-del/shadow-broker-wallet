@@ -36,10 +36,10 @@ const PRECISION_OPTIONS: Array<{ value: number | null; label: string; hint: stri
   { value: 8, label: '8 decimals', hint: 'e.g. 1.23456789' },
 ];
 
-const APPEARANCE_OPTIONS: Array<{ value: AppearanceMode; label: string; icon: 'globe' | 'eye' | 'palette' }> = [
+const APPEARANCE_OPTIONS: Array<{ value: AppearanceMode; label: string; icon: 'globe' | 'sun' | 'moon' }> = [
   { value: 'system', label: 'System', icon: 'globe' },
-  { value: 'light', label: 'Light', icon: 'eye' },
-  { value: 'dark', label: 'Dark', icon: 'palette' },
+  { value: 'light', label: 'Light', icon: 'sun' },
+  { value: 'dark', label: 'Dark', icon: 'moon' },
 ];
 
 export function SettingsScreen() {
@@ -94,7 +94,9 @@ export function SettingsScreen() {
     }
   };
 
-  const appearanceLabel = APPEARANCE_OPTIONS.find(a => a.value === s.appearance)?.label ?? 'System';
+  const appearanceLabel = APPEARANCE_OPTIONS.find(a => a.value === s.appearance)?.label ?? 'Dark';
+  const hdCount = wallet.accounts.filter(a => a.kind === 'hd').length;
+  const importedCount = wallet.accounts.filter(a => a.kind === 'privateKey').length;
   const precisionLabel = s.defaultPrecision == null ? 'Native (full)' : `${s.defaultPrecision} decimals`;
 
   return (
@@ -150,7 +152,7 @@ export function SettingsScreen() {
           <ListRow
             icon="wallet"
             title="Accounts"
-            subtitle={`${wallet.accounts.length} derived from your recovery phrase · labels are local`}
+            subtitle={`${hdCount} derived · ${importedCount} imported · labels are local`}
             onPress={() => nav.push('accounts')}
             testID="settings-accounts"
           />
@@ -198,10 +200,18 @@ export function SettingsScreen() {
             onPress={() => setPrecisionOpen(true)}
             testID="settings-precision"
           />
+          <ToggleRow
+            title="Dark mode"
+            subtitle={s.appearance === 'system' ? `Following system theme (currently ${colors.dark ? 'dark' : 'light'})` : 'Use the dark SHADOWLYNX theme. Turn off for light mode.'}
+            value={colors.dark}
+            onValueChange={v => updateSettings({ appearance: v ? 'dark' : 'light' })}
+            testID="dark-mode-toggle"
+          />
+          <Divider />
           <ListRow
             icon="palette"
             title="Appearance"
-            subtitle="Dark, light or follow the system theme"
+            subtitle="Dark default, light, or follow the system theme"
             right={<Text style={{ fontFamily: fonts.medium, fontSize: 13, color: colors.textSecondary }}>{appearanceLabel}</Text>}
             last
           />
@@ -242,17 +252,19 @@ export function SettingsScreen() {
         {/* Security section */}
         <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>SECURITY & RECOVERY</Text>
         <Card padded={false} style={{ paddingHorizontal: 14 }}>
-          <ListRow
-            icon="eye"
-            title="Reveal recovery phrase"
-            subtitle="Requires authentication · never share it with anyone"
-            onPress={() => nav.push('revealSecret', { kind: 'mnemonic' })}
-            testID="settings-reveal-phrase"
-          />
+          {wallet.hasRecoveryPhrase ? (
+            <ListRow
+              icon="eye"
+              title="Reveal recovery phrase"
+              subtitle="Requires authentication · never covers imported private keys"
+              onPress={() => nav.push('revealSecret', { kind: 'mnemonic' })}
+              testID="settings-reveal-phrase"
+            />
+          ) : null}
           <ListRow
             icon="key"
             title="Reveal private key"
-            subtitle={`Active account (${shortAddress(wallet.activeAccount?.address ?? '', 4)})`}
+            subtitle={`Active account (${shortAddress(wallet.activeAccount?.address ?? '', 4)})${wallet.activeAccount?.kind === 'privateKey' ? ' · imported' : ''}`}
             onPress={() => nav.push('revealSecret', { kind: 'privateKey' })}
             testID="settings-reveal-key"
           />
@@ -265,7 +277,9 @@ export function SettingsScreen() {
           <ListRow
             icon="trash"
             title="Remove wallet from this device"
-            subtitle="Deletes the encrypted vault and Keystore keys. Requires your recovery phrase to restore."
+            subtitle={wallet.hasRecoveryPhrase
+              ? 'Deletes the encrypted vault and Keystore keys. Requires your recovery phrase (and imported keys) to restore.'
+              : 'Deletes the encrypted vault and Keystore keys. Requires your private keys to restore.'}
             tone={colors.danger}
             onPress={() => setResetOpen(true)}
             testID="settings-reset"
@@ -277,7 +291,7 @@ export function SettingsScreen() {
         <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>ABOUT</Text>
         <Card>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: colors.text }}>Shadow Broker Wallet</Text>
+            <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: colors.text }}>SHADOWLYNX WALLET</Text>
             <Pill label={`v${APP_VERSION}`} tone="gold" />
           </View>
           <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: colors.textMuted, marginTop: 8, lineHeight: 18 }}>
@@ -285,13 +299,13 @@ export function SettingsScreen() {
           </Text>
           <View style={{ marginTop: 12 }}>
             <Note tone="neutral" icon="shield">
-              This is an early release. Always test on testnet with small amounts first, keep an offline backup of your recovery phrase, and have the app independently security-reviewed before relying on it for significant funds.
+              This is an early release. Always test on testnet with small amounts first, keep an offline backup of your recovery phrase and any imported private keys, and have the app independently security-reviewed before relying on it for significant funds.
             </Note>
           </View>
         </Card>
 
         <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, textAlign: 'center', marginTop: 20, lineHeight: 17 }}>
-          Shadow Broker Wallet does not create, deploy or sell tokens.{'\n'}It only stores, sends and swaps existing BEP-20 assets.
+          SHADOWLYNX WALLET does not create, deploy or sell tokens.{'\n'}It only stores, sends and swaps existing BEP-20 assets.
         </Text>
       </ScrollView>
 
@@ -310,7 +324,7 @@ export function SettingsScreen() {
             setNameError(null);
           }}
           maxLength={32}
-          placeholder="Shadow Broker Wallet"
+          placeholder="SHADOWLYNX WALLET"
           error={nameError}
           hint="Up to 32 characters. This is only a local display name — it does not change any address or key."
           autoFocus
@@ -405,10 +419,12 @@ export function SettingsScreen() {
           This permanently deletes the encrypted vault, its Android Keystore keys, custom tokens and settings from this device. It cannot be undone.
         </Note>
         <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, color: colors.textSecondary, marginTop: 12, lineHeight: 20 }}>
-          Make sure you have your 12 or 24-word recovery phrase written down offline. Without it you will lose access to your funds permanently. Nobody — including the developers of this app — can recover it for you.
+          {wallet.hasRecoveryPhrase
+            ? 'Make sure you have your 12 or 24-word recovery phrase and every imported private key written down offline. Without them you will lose access to your funds permanently. Nobody — including the developers of this app — can recover them for you.'
+            : 'You have no recovery phrase in this wallet. Make sure you have every imported private key written down offline. Without them you will lose access to your funds permanently. Nobody — including the developers of this app — can recover them for you.'}
         </Text>
         <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: colors.textMuted, marginTop: 10, lineHeight: 18 }}>
-          {data.chain.isTestnet ? 'You are currently on testnet. The same seed also controls your mainnet accounts.' : 'Your local activity journal is kept; it contains only public transaction hashes.'}
+          {data.chain.isTestnet ? 'You are currently on testnet. The same keys also control your mainnet accounts.' : 'Your local activity journal is kept; it contains only public transaction hashes.'}
         </Text>
       </SheetModal>
     </View>

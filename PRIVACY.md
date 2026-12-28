@@ -1,13 +1,13 @@
 # Privacy Policy
 
-Shadow Broker Wallet is designed to work without an account, without a backend
+SHADOWLYNX WALLET is designed to work without an account, without a backend
 owned by this project, and without analytics.
 
 ## What the app stores on your device
 
 | Data | Where | Purpose |
 | --- | --- | --- |
-| Encrypted vault (recovery phrase, account labels, wallet name, active account) | App-private storage, AES-256-GCM | Restores your wallet when you unlock |
+| Encrypted vault (recovery phrase if any, imported private keys, account labels, wallet name, active account) | App-private storage, AES-256-GCM | Restores your wallet when you unlock |
 | Vault metadata (unlock mode, KDF salt, wrapped data key) | App-private storage | Unlock flow |
 | Data encryption key or PEPPER | Android Keystore (via `react-native-keychain`) | Device-authenticated unlock / PIN hardening |
 | Settings (network, currency, theme, token preferences, display precision, favourites) | App-private storage | Remember your preferences |
@@ -62,4 +62,4 @@ information from anyone.
 ## Changes
 
 Any change to this policy will be published in this repository with the app
-release. This policy applies to app version 1.0.0.
+release. This policy applies to app version 1.1.0.

@@ -1,11 +1,13 @@
-# Shadow Broker Wallet
+# SHADOWLYNX WALLET
 
 A self-custody Android wallet for **BNB Smart Chain** (mainnet chain 56 and testnet chain 97), built with React Native + TypeScript.
-Keys are generated and kept on the device, encrypted at rest, and every transaction is signed locally. The app talks only to public, keyless RPC endpoints and has no backend, no accounts and no telemetry.
+Keys are generated or imported on the device, encrypted at rest, and every transaction is signed locally. The app talks only to public, keyless RPC endpoints and has no backend, no accounts and no telemetry.
 
-> **Status: v1.0.0 — not independently audited.**
+> **Status: v1.1.0 — not independently audited.**
 > This wallet has been built and tested with automated unit tests and a local release build, but it has **not** undergone an independent security audit, nor has every flow been exercised on a physical Android device (see [Device testing checklist](#device-testing-checklist)).
-> **Start on testnet (chain 97) with small amounts.** Never use it as the only copy of a meaningful recovery phrase.
+> **Start on testnet (chain 97) with small amounts.** Never use it as the only copy of a meaningful recovery phrase or private key. Imported private-key accounts are not backed up by a recovery phrase.
+>
+> **Upgrading from v1.0.0:** install over the existing app. The Android package (`com.shadowbroker.wallet`), vault storage keys, encryption AAD and Keystore service names are intentionally unchanged so existing vaults decrypt and migrate automatically to the v1.1.0 account schema.
 
 ---
 
@@ -34,9 +36,9 @@ Keys are generated and kept on the device, encrypted at rest, and every transact
 
 | Area | What is implemented |
 | --- | --- |
-| Wallet creation / import | Create a new 12- or 24-word BIP-39 recovery phrase with secure randomness, or import an existing 12/15/18/21/24-word phrase. Mnemonic checksum, word list and normalisation are validated before anything is stored. |
-| Multiple accounts | BIP-44 accounts at `m/44'/60'/0'/0/{index}` with editable local labels. Labels are stored only on this device and never change the address. |
-| Security | Vault encrypted with AES-256-GCM; random 256-bit data key sealed by the Android Keystore (biometric / device credential) **or** wrapped with a 6-digit PIN (PBKDF2-SHA256, 150 000 iterations, plus a random 256-bit pepper stored in the Keystore). Private keys are derived on demand and never written to disk. Auto-lock after 2 minutes in the background, `FLAG_SECURE` (no screenshots / recents preview), Android backup disabled. |
+| Wallet creation / import | Create a new 12- or 24-word BIP-39 recovery phrase with secure randomness, import an existing 12/15/18/21/24-word phrase, or **import a raw private key** (64 hex characters, optional `0x`) as a private-key-only wallet with an optional local label. Mnemonic checksums and private-key format are validated before anything is stored, and the derived address is previewed before saving. |
+| Multiple accounts | BIP-44 accounts at `m/44'/60'/0'/0/{index}` plus **imported private-key accounts** in the same encrypted vault, each with an editable local label. Labels are stored only on this device and never change the address. Imported keys are not covered by the recovery phrase and can be added from the account sheet or Accounts screen; duplicates are rejected. |
+| Security | Vault encrypted with AES-256-GCM; random 256-bit data key sealed by the Android Keystore (biometric / device credential) **or** wrapped with a 6-digit PIN (PBKDF2-SHA256, 150 000 iterations, plus a random 256-bit pepper stored in the Keystore). HD private keys are derived on demand; imported private keys live only inside the encrypted vault (schema v2) and are decrypted on demand to sign or reveal. v1.0.0 vaults migrate automatically on read. Auto-lock after 2 minutes in the background, `FLAG_SECURE` (no screenshots / recents preview), Android backup disabled. |
 | Networks | BNB Smart Chain mainnet (56) and testnet (97). RPC client with multi-endpoint failover, per-endpoint `eth_chainId` verification, JSON-RPC batching and the chain ID re-checked immediately before every signature. |
 | Dashboard | Wallet name, account selector, address copy, receive QR, native BNB + BEP-20 balances, portfolio value, optional fiat estimates, pull-to-refresh, offline / loading / error states. |
 | Tokens | Curated mainnet BEP-20 list plus any token imported by contract address (metadata read on-chain: symbol, name, decimals). Search, hide/show, favourites, per-token display precision. |
@@ -44,19 +46,21 @@ Keys are generated and kept on the device, encrypted at rest, and every transact
 | Receive | Address QR, copy, share, EIP-681 URI. |
 | Swap | PancakeSwap V2 **direct pairs only** via the on-chain router. Router/factory/WBNB verified on-chain (`factory()` / `WETH()`) before use. Quote from live reserves, 0.25 % protocol fee, price impact, slippage tolerance, minimum received, exact-amount ERC-20 approval when needed (never unlimited), gas + fee preview. Shows "Swap unavailable" with the reason instead of simulating success. |
 | Activity | Local, on-device activity journal of transactions sent from this app. Status (`pending` / `confirmed` / `failed`) is fetched from real receipts. Entries open in the explorer. |
-| Settings | Network switch, currency, per-token display precision (with "restore native"), appearance (system / dark / light), biometric/PIN unlock mode, PIN change, wallet reset, export/reveal recovery phrase behind explicit confirmation and re-authentication. |
-| Design | Original **Shadow Broker** shield + stylised S logo with gold accent, adaptive Android icon, splash screen, dark and light themes, Inter + Space Grotesk typography. |
+| Appearance / dark mode | **Dark mode is the default.** Switch it on/off with the Dark mode toggle in Settings, choose System / Light / Dark, or use the one-tap sun/moon button in the dashboard header. The full palette (surfaces, inputs, sheets, status bar) follows the selected theme and the choice persists on device. |
+| Settings | Network switch, currency, per-token display precision (with "restore native"), dark mode and appearance, biometric/PIN unlock mode, PIN change, wallet reset, account management, private-key import, and reveal recovery phrase / private key behind explicit confirmation and re-authentication. Private-key-only wallets hide the recovery-phrase action. |
+| Design | **SHADOWLYNX WALLET** branding with the original shield + stylised S mark, gold accent, adaptive Android icon, splash screen, dark and light themes, Inter + Space Grotesk typography. Internal identifiers (`com.shadowbroker.wallet`, `com.shadowbroker.wallet.dek`, `com.shadowbroker.wallet.pepper`, `sbw.*` storage keys and v1 AAD strings) are kept for upgrade compatibility with v1.0.0. |
 
 Fiat estimates use [DefiLlama](https://coins.llama.fi) (`coingecko:binancecoin` for BNB) and [open.er-api.com](https://open.er-api.com) FX rates. They are shown for **mainnet only**; on testnet no fiat value is shown. If a price cannot be fetched the UI shows `—` — values are never fabricated.
 
 ## What is intentionally not included
 
-- **Token creation / deployment.** Creating BEP-20 tokens from the wallet is out of scope for v1.0.0. No token-deployment UI or fee/quota estimate for deployment is shipped. (If it is added later it will live outside normal wallet flows and show real deployment parameters and costs.)
+- **Token creation / deployment.** Creating BEP-20 tokens from the wallet is out of scope for v1.1.0. No token-deployment UI or fee/quota estimate for deployment is shipped. (If it is added later it will live outside normal wallet flows and show real deployment parameters and costs.)
 - **Multi-hop swaps / aggregators.** Only direct PancakeSwap V2 pairs are routed. Swaps that would need two pairs (e.g. token → WBNB → token) are reported as unavailable.
 - **Incoming transaction history.** There is no keyless BSC explorer API that lists an address's full history, so the activity feed lists transactions sent from this wallet only. Received funds update the balance and can be viewed in the explorer.
 - **iOS.** Android only. The `ios/` folder has been removed.
 - **WalletConnect / dApp browser / hardware wallets.**
 - **ENS-style names.**
+- **Removing an imported private-key account from the vault.** Imported accounts can be renamed but not deleted individually in v1.1.0; resetting the wallet removes everything.
 - **Price alerts, push notifications, widgets.**
 
 ---
@@ -135,7 +139,7 @@ keytool -genkeypair -v \
   -alias shadow-broker \
   -keyalg RSA -keysize 4096 -validity 10000 \
   -storetype PKCS12 \
-  -dname "CN=Shadow Broker Wallet, OU=Release, O=Shadow Broker, L=, ST=, C="
+  -dname "CN=SHADOWLYNX WALLET, OU=Release, O=SHADOWLYNX, L=, ST=, C="
 chmod 600 ~/keystores/shadow-broker-wallet-release.jks
 ```
 
@@ -155,7 +159,7 @@ The workflow [`.github/workflows/android-release.yml`](.github/workflows/android
 2. runs typecheck, lint and unit tests,
 3. builds `:app:assembleRelease` with the secrets injected as environment variables,
 4. decodes the keystore to `$RUNNER_TEMP` only and deletes it in an `always()` step,
-5. renames the APK to **`SHADOW-BROKER-WALLET.apk`**, writes `SHADOW-BROKER-WALLET.apk.sha256`, verifies the signature with `apksigner`,
+5. renames the APK to **`SHADOWLYNX-WALLET.apk`**, writes `SHADOWLYNX-WALLET.apk.sha256`, verifies the signature with `apksigner`,
 6. creates/updates the GitHub Release for the tag and uploads the APK + checksum.
 
 Add these **repository secrets** (Settings → Secrets and variables → Actions). Optionally add `ANDROID_CERT_SHA256` (the certificate SHA-256 digest printed by `apksigner verify --print-certs`); when set, the workflow refuses to publish an APK signed by a different certificate.
@@ -171,30 +175,32 @@ Add these **repository secrets** (Settings → Secrets and variables → Actions
 Publish a release:
 
 ```bash
-git tag -a v1.0.0 -m "Shadow Broker Wallet v1.0.0"
+git tag -a v1.1.0 -m "SHADOWLYNX WALLET v1.1.0"
 git push origin main
-git push origin v1.0.0
+git push origin v1.1.0
 ```
 
 See [`docs/RELEASE.md`](docs/RELEASE.md) for the full step-by-step runbook.
 
 ## Release APK URL
 
-The signed `v1.0.0` APK is published on GitHub Releases:
+The signed `v1.1.0` APK is published on GitHub Releases:
 
 ```
-https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.0.0/SHADOW-BROKER-WALLET.apk
+https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.1.0/SHADOWLYNX-WALLET.apk
 ```
 
 Checksum file (published next to the APK):
 
 ```
-https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.0.0/SHADOW-BROKER-WALLET.apk.sha256
+https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.1.0/SHADOWLYNX-WALLET.apk.sha256
 ```
 
-Release page: <https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/tag/v1.0.0>
+Release page: <https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/tag/v1.1.0>
 
-Signing certificate SHA-256: `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb659e790641beeb`. After downloading, verify the checksum with `sha256sum -c SHADOW-BROKER-WALLET.apk.sha256` before installing.
+Signing certificate SHA-256: `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb659e790641beeb` (same release key as v1.0.0, so v1.1.0 installs as an in-place update). After downloading, verify the checksum with `sha256sum -c SHADOWLYNX-WALLET.apk.sha256` before installing.
+
+The previous `v1.0.0` APK remains available as `SHADOW-BROKER-WALLET.apk` on the [v1.0.0 release page](https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/tag/v1.0.0).
 
 ---
 
@@ -202,11 +208,13 @@ Signing certificate SHA-256: `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb
 
 Full details, threat model and limitations are in [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md). Short version:
 
-- **Keys never leave the device.** The recovery phrase is generated on-device and stored only inside an AES-256-GCM encrypted vault in app-private storage. Private keys are derived in memory when signing.
+- **Keys never leave the device.** The recovery phrase is generated on-device and stored only inside an AES-256-GCM encrypted vault in app-private storage. Imported private keys are stored only inside the same encrypted vault (vault schema v2); HD private keys are derived in memory when signing.
+- **Account kinds.** HD accounts (`hd:<index>`) derive from the BIP-39 phrase. Imported accounts (`pk:<lowercase address>`) use a raw secp256k1 key; their address is derived and validated on import, duplicates are rejected, and they are included in send, swap, reveal and sign flows. A private-key-only wallet has no mnemonic (`mnemonic: null`) and hides phrase reveal.
 - **Data encryption key (DEK).** Random 256-bit key, generated per vault.
   - *Device authentication mode (default when available):* the DEK is stored in the Android Keystore via `react-native-keychain` with `ACCESS_CONTROL.BIOMETRY_ANY_OR_DEVICE_PASSCODE` and `ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY`, preferring `SECURE_HARDWARE`. Every unlock prompts for biometrics or the device PIN/pattern.
   - *App PIN mode:* the DEK is wrapped with an AES-256-GCM key derived from the 6-digit PIN using PBKDF2-SHA256 (150 000 iterations) and a random 256-bit pepper stored in the Keystore. The wrapped DEK is kept in AsyncStorage; only the pepper is hardware-protected.
 - **Auto-lock.** The vault re-locks after 2 minutes in the background; keys are dropped from memory on lock.
+- **v1.0.0 compatibility.** Vault AAD (`shadow-broker-wallet:vault:v1`, `shadow-broker-wallet:dek-wrap:v1`), AsyncStorage keys (`sbw.vault.v1`, `sbw.vault.meta.v1`, `sbw.settings.v1`, …) and Keystore services (`com.shadowbroker.wallet.dek`, `com.shadowbroker.wallet.pepper`) are unchanged. On read, a v1 payload is upgraded in memory to v2 (`id`, `kind`, `activeAccountId`, optional `mnemonic: null`); the old default wallet name becomes `SHADOWLYNX WALLET`, custom names are preserved.
 - **Transaction safety.** Amounts are exact `bigint` base units end-to-end. Legacy (type-0) BSC transactions are signed locally with the chain ID; the RPC's `eth_chainId` is re-checked right before signing. The send and swap flows show a confirmation sheet with recipient, amount and maximum fee before signing.
 - **No secrets in logs, tests or repository.** Logging statements never include the mnemonic, private keys, PINs or DEK material. Unit tests use only public BIP-39 test vectors and mocked storage/Keychain.
 - **Clipboard and screenshots.** `FLAG_SECURE` blocks screenshots and the recents preview. Sensitive values (recovery phrase) are only shown on explicit request after re-authentication.
@@ -214,12 +222,13 @@ Full details, threat model and limitations are in [`docs/SECURITY_MODEL.md`](doc
 
 ## Backup and recovery
 
-Your **12- or 24-word recovery phrase is the only backup**. Anyone with those words can spend your funds on any chain. Shadow Broker Wallet does not store or transmit a copy anywhere.
+Your **12- or 24-word recovery phrase backs up every HD account** derived from it. Anyone with those words can spend funds in those accounts on any chain. SHADOWLYNX WALLET does not store or transmit a copy anywhere.
 
 - Write the phrase down on paper (ideally two copies in separate secure places), never in screenshots, chat apps, email, notes or password managers you would not trust with money.
-- To recover, install the app on a new device → **Import wallet** → enter the words in order. Accounts are re-derived at `m/44'/60'/0'/0/{index}` from account 0 upward; use *Add account* until your previous accounts reappear.
+- To recover an HD wallet, install the app on a new device → **Import recovery phrase** → enter the words in order. Accounts are re-derived at `m/44'/60'/0'/0/{index}` from account 0 upward; use *Add new account* until your previous accounts reappear.
+- **Imported private-key accounts are NOT covered by the recovery phrase.** Each imported key is encrypted inside the vault on this device only; back up every imported private key offline yourself. To restore one, choose **Import private key** with that key (or add it to an existing wallet via Accounts → Import private key). Losing the device without the key means losing that account permanently.
 - Labels, favourites, display precision and local activity are **not** recoverable — they live only on the old device.
-- Forgetting your app PIN **or** losing access to the device's biometrics/credential makes the vault undecryptable; the only recovery is the recovery phrase. There is no password reset.
+- Forgetting your app PIN **or** losing access to the device's biometrics/credential makes the vault undecryptable; the only recovery is the recovery phrase and any offline private-key backups. There is no password reset.
 
 More in [`docs/BACKUP.md`](docs/BACKUP.md).
 
@@ -270,6 +279,8 @@ npm test -- --runInBand
 The suite covers:
 
 - BIP-39/BIP-44 wallet generation, validation and derivation against public test vectors (including `HDNodeWallet.fromPhrase` cross-checks),
+- raw private-key validation, normalisation, address derivation and account ids,
+- vault schema v2: v1.0.0 → v2 migration, private-key-only and mixed vaults, duplicate/invalid key rejection, encrypted storage without plaintext key leaks, and dark-mode defaults / appearance normalisation,
 - address validation (EIP-55 checksums), QR payload extraction, explorer URLs and chain IDs,
 - exact base-unit parsing and display precision formatting, dust handling, slippage `minOut`, price impact and fiat formatting,
 - RPC failover, chain mismatch rejection, retryable vs deterministic errors and JSON-RPC batches (mocked `fetch`),
@@ -284,6 +295,10 @@ These flows rely on native modules or hardware and **must be verified on a physi
 
 - [ ] Install debug APK, complete onboarding with a fresh 12-word phrase, verify the recovery-phrase reveal requires re-authentication.
 - [ ] Import an existing testnet wallet; confirm derived address matches another wallet for the same phrase.
+- [ ] Onboarding → **Import private key** with a throwaway testnet key: address preview matches, private-key-only wallet hides Reveal recovery phrase, and the account can send/swap and reveal its key after re-authentication.
+- [ ] Import a second private key into an existing wallet (Accounts → Import private key and the dashboard account sheet); verify the IMPORTED badge, duplicate-key rejection, custom label rename, and that the recovery phrase does not restore the imported account.
+- [ ] Import an invalid/short private key and confirm it is rejected before any vault write; confirm the private key is never shown in logs or plaintext storage.
+- [ ] Upgrade-install v1.1.0 over a v1.0.0 vault: existing accounts unlock, labels/balances remain, and the name updates to SHADOWLYNX WALLET when the default name was used.
 - [ ] Biometric unlock prompt appears and unlocks; cancelling it fails cleanly. Repeat with device PIN fallback.
 - [ ] App PIN mode: create, lock/unlock, wrong PIN rejected, change PIN, switch to biometric mode and back.
 - [ ] Auto-lock after 2 minutes in background; screenshots are blocked (`FLAG_SECURE`).
@@ -292,7 +307,7 @@ These flows rely on native modules or hardware and **must be verified on a physi
 - [ ] Import a custom token by contract address; hide/show; favourite; set display precision and restore native.
 - [ ] Offline / airplane mode: balance and send show error states, no fake data; swap says unavailable.
 - [ ] Switch mainnet ↔ testnet: ribbon/badge, explorer links, fiat hidden on testnet.
-- [ ] Dark/light/system theme, long labels, small screens.
+- [ ] Dark mode is selected by default on a fresh install; the dashboard sun/moon button toggles dark/light; Settings → Dark mode and Appearance (System/Light/Dark) stay in sync and persist across restarts; check sheets, inputs and status bar in both themes; long labels, small screens.
 - [ ] Release APK installs and updates over a previous release-signed build.
 - [ ] Copy/share/explorer deep links open the right app/browser.
 
@@ -305,11 +320,13 @@ These flows rely on native modules or hardware and **must be verified on a physi
 - Public RPC endpoints can rate-limit or change; the client rotates and reports failures, but availability is not guaranteed.
 - A 6-digit app PIN without the device's hardware keystore (e.g. rooted device, extracted data) is only as strong as PBKDF2 + the Keystore pepper.
 - On rooted/compromised devices, or devices without a secure lock screen, security guarantees are reduced or the app may refuse device-auth mode.
-- Token creation, multi-hop swaps, incoming history and iOS are not implemented (see above).
+- Token creation, multi-hop swaps, incoming history, removing individual imported accounts, and iOS are not implemented (see above).
+- Imported private keys are only as safe as your device and your offline backup; the app does not print or back up private keys for you.
 
 ## Licences and attribution
 
 - App code: unpublished / all rights reserved (change `license` in `package.json` and add a licence before distributing).
 - Inter and Space Grotesk fonts are bundled under the SIL Open Font License 1.1 — see [`docs/licenses/`](docs/licenses/).
 - Runtime dependencies keep their own licences (`ethers`, `@noble/hashes`, `@noble/ciphers`, `react-native-*`, etc.).
-- "Shadow Broker Wallet" is a display name only; BNB, BNB Smart Chain and PancakeSwap are trademarks of their respective owners. This project is not affiliated with or endorsed by them.
+- "SHADOWLYNX WALLET" is a display name only; BNB, BNB Smart Chain and PancakeSwap are trademarks of their respective owners. This project is not affiliated with or endorsed by them.
+- The Android application ID and internal storage/Keystore identifiers keep the historical `shadowbroker` name so v1.0.0 installs can update in place without losing their encrypted vault.

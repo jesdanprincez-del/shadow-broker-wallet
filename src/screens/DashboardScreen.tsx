@@ -42,9 +42,9 @@ function HeroBackdrop() {
 }
 
 export function DashboardScreen() {
-  const { colors} = useTheme();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { settings, currency, precisionFor, toggleFavorite } = useSettings();
+  const { settings, currency, precisionFor, toggleFavorite, updateSettings } = useSettings();
   const wallet = useWallet();
   const data = useChainData();
   const activity = useActivity();
@@ -232,6 +232,16 @@ export function DashboardScreen() {
             </View>
           </View>
           <NetworkBadge onPress={() => nav.push('network')} />
+          <Pressable
+            onPress={() => updateSettings({ appearance: colors.dark ? 'light' : 'dark' })}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={colors.dark ? 'Switch to light mode' : 'Switch to dark mode'}
+            testID="toggle-theme"
+            style={[styles.lockBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          >
+            <Icon name={colors.dark ? 'sun' : 'moon'} size={17} color={colors.textSecondary} />
+          </Pressable>
           <Pressable
             onPress={() => wallet.lock()}
             hitSlop={8}
@@ -491,16 +501,29 @@ export function DashboardScreen() {
         testID="account-sheet"
         footer={
           <>
+            {wallet.hasRecoveryPhrase ? (
+              <Button
+                title={addingAccount ? 'Deriving account…' : 'Add new account'}
+                icon="plus"
+                variant="secondary"
+                onPress={handleAddAccount}
+                loading={addingAccount}
+                testID="add-account"
+              />
+            ) : null}
             <Button
-              title={addingAccount ? 'Deriving account…' : 'Add new account'}
-              icon="plus"
-              variant="secondary"
-              onPress={handleAddAccount}
-              loading={addingAccount}
-              testID="add-account"
+              title="Import private key"
+              icon="key"
+              variant={wallet.hasRecoveryPhrase ? 'secondary' : 'primary'}
+              onPress={() => {
+                setAccountSheet(false);
+                nav.push('accounts', { importPrivateKey: true });
+              }}
+              style={wallet.hasRecoveryPhrase ? { marginTop: 8 } : undefined}
+              testID="add-account-import-key"
             />
             <Button
-              title="Manage account labels"
+              title="Manage accounts & labels"
               variant="ghost"
               size="md"
               icon="edit"
@@ -514,19 +537,21 @@ export function DashboardScreen() {
         }
       >
         <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: colors.textMuted, lineHeight: 18, marginBottom: 8 }}>
-          Each account is derived from your recovery phrase at m/44'/60'/0'/0/index. Account labels are stored only on this device.
+          {wallet.hasRecoveryPhrase
+            ? "HD accounts are derived from your recovery phrase at m/44'/60'/0'/0/index. Imported accounts use their own private key, stored encrypted on this device."
+            : "Imported private-key accounts. Each key is stored encrypted only on this device — there is no recovery phrase. Back up every key offline."}
         </Text>
         {wallet.accounts.map(acc => {
-          const selected = acc.index === wallet.activeIndex;
+          const selected = acc.id === wallet.activeAccountId;
           return (
             <Pressable
-              key={acc.index}
+              key={acc.id}
               onPress={async () => {
-                await wallet.selectAccount(acc.index);
+                await wallet.selectAccount(acc.id);
                 setAccountSheet(false);
                 showToast(`Switched to ${acc.label}`);
               }}
-              testID={`account-option-${acc.index}`}
+              testID={`account-option-${acc.id}`}
               style={({ pressed }) => [
                 styles.accountOption,
                 {
@@ -540,9 +565,14 @@ export function DashboardScreen() {
                 <Text style={styles.accountAvatarText}>{acc.label.trim().slice(0, 2).toUpperCase() || 'A'}</Text>
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: colors.text }}>{acc.label}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: colors.text, flexShrink: 1 }} numberOfLines={1}>
+                    {acc.label}
+                  </Text>
+                  {acc.kind === 'privateKey' ? <Pill label="IMPORTED" tone="info" /> : null}
+                </View>
                 <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
-                  {shortAddress(acc.address, 8)} · m/44'/60'/0'/0/{acc.index}
+                  {shortAddress(acc.address, 8)} · {acc.kind === 'hd' ? `m/44'/60'/0'/0/${acc.index}` : 'Imported key'}
                 </Text>
               </View>
               {selected ? <Icon name="checkCircle" size={20} color={colors.accent} /> : null}

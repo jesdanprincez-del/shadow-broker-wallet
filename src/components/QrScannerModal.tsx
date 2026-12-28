@@ -40,7 +40,7 @@ export function QrScannerModal({ visible, onClose, onScanned, title = 'Scan QR c
       }
       const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA, {
         title: 'Camera access',
-        message: 'Shadow Broker Wallet uses the camera only to scan wallet address QR codes.',
+        message: 'SHADOWLYNX WALLET uses the camera only to scan wallet address QR codes.',
         buttonPositive: 'Allow',
         buttonNegative: 'Not now',
       });
@@ -121,7 +121,7 @@ export function QrScannerModal({ visible, onClose, onScanned, title = 'Scan QR c
                 {cameraError
                   ? cameraError
                   : permission === 'blocked'
-                    ? 'Enable camera access for Shadow Broker Wallet in Android Settings, or paste the address manually.'
+                    ? 'Enable camera access for SHADOWLYNX WALLET in Android Settings, or paste the address manually.'
                     : permission === 'denied'
                       ? 'Allow camera access to scan a wallet QR code, or paste the address manually.'
                       : 'Waiting for camera permission…'}

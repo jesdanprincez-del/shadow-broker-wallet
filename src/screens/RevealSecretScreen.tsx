@@ -31,9 +31,19 @@ export function RevealSecretScreen({ params }: { params?: Record<string, unknown
   }, []);
 
   const account = wallet.activeAccount;
+  const isImported = account?.kind === 'privateKey';
+  const mnemonicUnavailable = isMnemonic && !wallet.hasRecoveryPhrase;
 
   const reveal = async () => {
     if (busy) {
+      return;
+    }
+    if (mnemonicUnavailable) {
+      setError('This wallet has no recovery phrase because it was imported from a private key.');
+      return;
+    }
+    if (!account) {
+      setError('No active account.');
       return;
     }
     setBusy(true);
@@ -41,7 +51,7 @@ export function RevealSecretScreen({ params }: { params?: Record<string, unknown
     try {
       const value = isMnemonic
         ? await wallet.authorizeMnemonic('Authenticate to reveal your recovery phrase')
-        : await wallet.authorizePrivateKey(account?.index ?? 0, `Authenticate to reveal the private key for ${account?.label ?? 'this account'}`);
+        : await wallet.authorizePrivateKey(account.id, `Authenticate to reveal the private key for ${account.label}`);
       setSecret(value);
     } catch (e) {
       if (e instanceof VaultError && e.code === 'CANCELLED') {
@@ -65,15 +75,23 @@ export function RevealSecretScreen({ params }: { params?: Record<string, unknown
     <Screen scroll>
       <Header
         title={isMnemonic ? 'Recovery phrase' : 'Private key'}
-        subtitle={isMnemonic ? 'Secret backup — never share' : `${account?.label ?? 'Account'} · ${shortAddress(account?.address ?? '', 5)}`}
+        subtitle={isMnemonic ? 'Secret backup — never share' : `${account?.label ?? 'Account'}${isImported ? ' · imported' : ''} · ${shortAddress(account?.address ?? '', 5)}`}
         onBack={goBack}
       />
 
+      {mnemonicUnavailable ? (
+        <Note tone="warning" icon="warning">
+          This wallet contains imported private keys only, so there is no recovery phrase to reveal. Back up each private key offline instead.
+        </Note>
+      ) : (
       <Note tone="danger" icon="warning">
         {isMnemonic
           ? 'Anyone who has these words can steal every asset in every account derived from this wallet, on any chain. Write them on paper offline and never type them into websites, chat apps or support forms.'
-          : 'Anyone who has this private key can move every asset in this account. It is shown only for this account and is not stored anywhere on the device.'}
+          : isImported
+            ? 'Anyone who has this private key can move every asset in this account. This imported key is stored only inside the encrypted vault on this device.'
+            : 'Anyone who has this private key can move every asset in this account. It is derived from your recovery phrase and is never stored in plaintext.'}
       </Note>
+      )}
 
       {error ? (
         <View style={{ marginTop: 12 }}>
@@ -83,33 +101,7 @@ export function RevealSecretScreen({ params }: { params?: Record<string, unknown
 
       <View style={{ marginTop: 16 }} />
 
-      {!secret ? (
-        <Card style={{ alignItems: 'center', paddingVertical: 28 }}>
-          <View style={[styles.lockCircle, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
-            <Icon name={isMnemonic ? 'eye' : 'key'} size={28} color={colors.accent} />
-          </View>
-          <Text style={{ fontFamily: fonts.display, fontSize: 18, color: colors.text, marginTop: 16, textAlign: 'center' }}>
-            {isMnemonic ? 'Reveal your recovery phrase?' : 'Reveal this account’s private key?'}
-          </Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: colors.textMuted, marginTop: 8, textAlign: 'center', lineHeight: 19.5, maxWidth: 300 }}>
-            {isMnemonic
-              ? 'Your recovery phrase restores every account in this wallet. Make sure nobody can see your screen and you are somewhere private.'
-              : 'A private key controls only this account. You may need it to import the account into another wallet that does not support recovery phrases.'}
-          </Text>
-          <View style={{ height: 18 }} />
-          <Button
-            title={wallet.unlockMode === 'pin' ? 'Verify PIN to reveal' : 'Authenticate to reveal'}
-            icon={wallet.unlockMode === 'pin' ? 'lock' : 'fingerprint'}
-            onPress={reveal}
-            loading={busy}
-            style={{ alignSelf: 'stretch' }}
-            testID="reveal-secret"
-          />
-          <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 12, textAlign: 'center', lineHeight: 18 }}>
-            You will be asked to {wallet.unlockMode === 'pin' ? 'enter your app PIN' : 'confirm with biometrics or device authentication'} right now. The secret is never sent anywhere.
-          </Text>
-        </Card>
-      ) : (
+      {secret ? (
         <>
           {isMnemonic ? (
             <>
@@ -139,7 +131,9 @@ export function RevealSecretScreen({ params }: { params?: Record<string, unknown
                 {secret}
               </Text>
               <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 10, lineHeight: 18 }}>
-                This key controls {account?.address}. It is derived from your recovery phrase and is not saved on this device.
+                {isImported
+                  ? `This key controls ${account?.address}. It was imported and is stored encrypted inside this device's vault — never share it or store it unencrypted.`
+                  : `This key controls ${account?.address}. It is derived from your recovery phrase on demand and is not stored in plaintext.`}
               </Text>
             </Card>
           )}
@@ -176,7 +170,35 @@ export function RevealSecretScreen({ params }: { params?: Record<string, unknown
             <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: colors.textSecondary }}>Clear clipboard &amp; hide</Text>
           </Pressable>
         </>
-      )}
+      ) : !mnemonicUnavailable ? (
+        <Card style={{ alignItems: 'center', paddingVertical: 28 }}>
+          <View style={[styles.lockCircle, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
+            <Icon name={isMnemonic ? 'eye' : 'key'} size={28} color={colors.accent} />
+          </View>
+          <Text style={{ fontFamily: fonts.display, fontSize: 18, color: colors.text, marginTop: 16, textAlign: 'center' }}>
+            {isMnemonic ? 'Reveal your recovery phrase?' : 'Reveal this account’s private key?'}
+          </Text>
+          <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: colors.textMuted, marginTop: 8, textAlign: 'center', lineHeight: 19.5, maxWidth: 300 }}>
+            {isMnemonic
+              ? 'Your recovery phrase restores every derived account in this wallet. Imported private-key accounts are not covered by it. Make sure nobody can see your screen and you are somewhere private.'
+              : isImported
+                ? 'A private key controls only this account. You may need it to restore the account in another wallet. Back it up offline — it is not part of any recovery phrase.'
+                : 'A private key controls only this account. You may need it to import the account into another wallet that does not support recovery phrases.'}
+          </Text>
+          <View style={{ height: 18 }} />
+          <Button
+            title={wallet.unlockMode === 'pin' ? 'Verify PIN to reveal' : 'Authenticate to reveal'}
+            icon={wallet.unlockMode === 'pin' ? 'lock' : 'fingerprint'}
+            onPress={reveal}
+            loading={busy}
+            style={{ alignSelf: 'stretch' }}
+            testID="reveal-secret"
+          />
+          <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 12, textAlign: 'center', lineHeight: 18 }}>
+            You will be asked to {wallet.unlockMode === 'pin' ? 'enter your app PIN' : 'confirm with biometrics or device authentication'} right now. The secret is never sent anywhere.
+          </Text>
+        </Card>
+      ) : null}
 
       <View style={{ height: 8 }} />
       <Note tone="neutral" icon="shieldCheck">

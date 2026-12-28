@@ -9,11 +9,11 @@ import { PinPad } from '../components/PinPad';
 import { fonts, radius } from '../theme';
 import { useTheme } from '../state/ThemeProvider';
 import { useWallet } from '../state/WalletContext';
-import { generateMnemonic, validateMnemonic, deriveAddress } from '../core/wallet';
+import { generateMnemonic, validateMnemonic, deriveAddress, validatePrivateKey } from '../core/wallet';
 import { VaultError, type UnlockMode } from '../core/vault';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-type Step = 'welcome' | 'create-options' | 'show-phrase' | 'verify' | 'import' | 'unlock';
+type Step = 'welcome' | 'create-options' | 'show-phrase' | 'verify' | 'import' | 'import-key' | 'unlock';
 
 interface QuizQuestion {
   index: number;
@@ -56,13 +56,16 @@ export function OnboardingScreen() {
   const insets = useSafeAreaInsets();
 
   const [step, setStep] = useState<Step>('welcome');
-  const [flow, setFlow] = useState<'create' | 'import'>('create');
+  const [flow, setFlow] = useState<'create' | 'import' | 'privateKey'>('create');
   const [words, setWords] = useState<12 | 24>(12);
   const [phrase, setPhrase] = useState('');
   const [quiz, setQuiz] = useState<QuizQuestion[]>([]);
   const [answers, setAnswers] = useState<Array<string | null>>([]);
   const [quizError, setQuizError] = useState<string | null>(null);
   const [importText, setImportText] = useState('');
+  const [keyText, setKeyText] = useState('');
+  const [keyLabel, setKeyLabel] = useState('');
+  const [keyVisible, setKeyVisible] = useState(false);
   const [method, setMethod] = useState<UnlockMode>('biometric');
   const [pinStage, setPinStage] = useState<'enter' | 'confirm'>('enter');
   const [firstPin, setFirstPin] = useState('');
@@ -72,6 +75,7 @@ export function OnboardingScreen() {
   const [busy, setBusy] = useState(false);
 
   const importCheck = useMemo(() => (importText.trim() ? validateMnemonic(importText) : null), [importText]);
+  const keyCheck = useMemo(() => (keyText.trim() ? validatePrivateKey(keyText) : null), [keyText]);
   const importAddress = useMemo(() => {
     if (importCheck?.valid && importCheck.normalized) {
       try {
@@ -109,6 +113,28 @@ export function OnboardingScreen() {
     setSubmitError(null);
     setMethod('biometric');
     setStep('import');
+  };
+
+  const startImportKey = () => {
+    setFlow('privateKey');
+    setKeyText('');
+    setKeyLabel('');
+    setKeyVisible(false);
+    setSubmitError(null);
+    setMethod('biometric');
+    setStep('import-key');
+  };
+
+  const importKeyContinue = () => {
+    if (!keyCheck?.valid) {
+      return;
+    }
+    setMethod('biometric');
+    setPinStage('enter');
+    setFirstPin('');
+    setSubmitError(null);
+    setPinError(null);
+    setStep('unlock');
   };
 
   const importContinue = () => {
@@ -165,15 +191,24 @@ export function OnboardingScreen() {
     try {
       if (flow === 'create') {
         await wallet.createWallet({ words, phrase, unlockMode: method, pin });
-      } else {
+      } else if (flow === 'import') {
         await wallet.importWallet(phrase, { unlockMode: method, pin });
+      } else {
+        await wallet.importPrivateKeyWallet(keyText, {
+          label: keyLabel,
+          unlockMode: method,
+          pin,
+        });
       }
       // On success the root switches to the unlocked app; clear local secrets.
       setPhrase('');
       setImportText('');
+      setKeyText('');
+      setKeyLabel('');
     } catch (e) {
       const err = e as VaultError;
-      setSubmitError(err?.message || 'Could not create the wallet. Please try again.');
+      setSubmitError(err?.message || 'Could not create or import the wallet. Please try again.');
+      setKeyVisible(false);
       setPinStage('enter');
       setFirstPin('');
       setPinReset(r => r + 1);
@@ -205,13 +240,13 @@ export function OnboardingScreen() {
     setPinError(null);
     setFirstPin('');
     setPinStage('enter');
-    setStep(flow === 'create' ? 'show-phrase' : 'import');
+    setStep(flow === 'create' ? 'show-phrase' : flow === 'import' ? 'import' : 'import-key');
   };
 
   /* ── Welcome ─────────────────────────────────────────────────────────── */
   if (step === 'welcome') {
     const features: Array<{ icon: IconName; title: string; text: string }> = [
-      { icon: 'shieldCheck', title: 'Self-custody by design', text: 'Keys are generated and encrypted on this device — never uploaded.' },
+      { icon: 'shieldCheck', title: 'Self-custody by design', text: 'Keys are generated or imported and encrypted on this device — never uploaded.' },
       { icon: 'globe', title: 'BNB Smart Chain', text: 'Mainnet (chain 56) and testnet (chain 97), with BEP-20 tokens and swaps.' },
       { icon: 'fingerprint', title: 'Keystore protection', text: 'Unlock with biometrics or your device PIN, or an app PIN.' },
     ];
@@ -235,11 +270,12 @@ export function OnboardingScreen() {
         </View>
         <View style={{ flex: 1, minHeight: 20 }} />
         <Button title="Create new wallet" icon="plus" onPress={startCreate} testID="create-wallet" style={{ marginBottom: 10 }} />
-        <Button title="Import recovery phrase" icon="key" variant="secondary" onPress={startImport} testID="import-wallet" />
+        <Button title="Import recovery phrase" icon="key" variant="secondary" onPress={startImport} testID="import-wallet" style={{ marginBottom: 10 }} />
+        <Button title="Import private key" icon="key" variant="outline" onPress={startImportKey} testID="import-private-key-wallet" />
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 16, gap: 6 }}>
           <Icon name="lock" size={13} color={colors.textMuted} />
           <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, textAlign: 'center', flexShrink: 1 }}>
-            You alone control your recovery phrase and funds.
+            You alone control your recovery phrase, private keys and funds.
           </Text>
         </View>
       </View>
@@ -448,6 +484,93 @@ export function OnboardingScreen() {
     );
   }
 
+  /* ── Import private key ──────────────────────────────────────────────── */
+  if (step === 'import-key') {
+    const canContinue = !!keyCheck?.valid;
+    const formatError = keyText.trim() && keyCheck && !keyCheck.valid ? keyCheck.error : null;
+    return (
+      <Screen scroll>
+        <Header title="Import private key" subtitle="Restore a single account from its private key" onBack={() => setStep('welcome')} />
+        <View style={{ height: 8 }} />
+        <Note tone="danger" icon="warning" style={{ marginBottom: 12 }}>
+          A private key gives full control of this account. Never share it, and never type it into a website or chat. It is validated and encrypted on this device and never sent to a server.
+        </Note>
+        <Input
+          label="Private key"
+          value={keyText}
+          onChangeText={setKeyText}
+          placeholder="0x… or 64 hex characters"
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          secureTextEntry={!keyVisible}
+          error={formatError}
+          hint={
+            keyText.trim()
+              ? keyCheck?.valid
+                ? 'Valid private key format — check the address below.'
+                : '64 hexadecimal characters; a leading 0x is optional.'
+              : '64 hexadecimal characters; a leading 0x is optional.'
+          }
+          inputStyle={{ fontFamily: fonts.medium, fontSize: 14 }}
+          right={
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Pressable
+                onPress={async () => {
+                  try {
+                    const text = await Clipboard.getString();
+                    if (text) {
+                      setKeyText(text.trim());
+                    }
+                  } catch {
+                    // clipboard unavailable
+                  }
+                }}
+                style={{ paddingHorizontal: 8, paddingVertical: 11 }}
+                accessibilityRole="button"
+                accessibilityLabel="Paste private key"
+              >
+                <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: colors.accent }}>Paste</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setKeyVisible(v => !v)}
+                style={{ paddingHorizontal: 8, paddingVertical: 11 }}
+                accessibilityRole="button"
+                accessibilityLabel={keyVisible ? 'Hide private key' : 'Show private key'}
+              >
+                <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: colors.textSecondary }}>{keyVisible ? 'Hide' : 'Show'}</Text>
+              </Pressable>
+            </View>
+          }
+        />
+        {keyCheck?.valid && keyCheck.address ? (
+          <Card style={{ marginTop: 14 }} tone="accent">
+            <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: colors.accent, letterSpacing: 0.5 }}>DERIVED ADDRESS</Text>
+            <Text selectable style={{ fontFamily: fonts.medium, fontSize: 13.5, color: colors.text, marginTop: 6 }} testID="onboarding-key-address">{keyCheck.address}</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textSecondary, marginTop: 6, lineHeight: 17 }}>
+              Check that this address matches the account you want to import before continuing.
+            </Text>
+          </Card>
+        ) : null}
+        <View style={{ height: 12 }} />
+        <Input
+          label="Account label (optional)"
+          value={keyLabel}
+          onChangeText={setKeyLabel}
+          maxLength={32}
+          placeholder="Imported Account 1"
+          hint="Local nickname only. Up to 32 characters."
+          testID="onboarding-key-label"
+        />
+        <Note tone="warning" icon="warning" style={{ marginTop: 12 }}>
+          This creates a private-key-only wallet. There is no recovery phrase, so back up the private key offline — if you lose this device or the vault, only the private key can restore the account.
+        </Note>
+        <View style={{ height: 20 }} />
+        <Button title="Continue" icon="chevronRight" disabled={!canContinue} onPress={importKeyContinue} testID="import-key-continue" />
+      </Screen>
+    );
+  }
+
   /* ── Unlock method + PIN setup ───────────────────────────────────────── */
   const isPin = method === 'pin';
   return (
@@ -515,7 +638,15 @@ export function OnboardingScreen() {
             <>
               <View style={{ height: 14 }} />
               <Button
-                title={busy ? 'Securing wallet…' : flow === 'create' ? 'Create wallet' : 'Import wallet'}
+                title={
+                  busy
+                    ? 'Securing wallet…'
+                    : flow === 'create'
+                      ? 'Create wallet'
+                      : flow === 'import'
+                        ? 'Import wallet'
+                        : 'Import private key wallet'
+                }
                 icon={busy ? undefined : 'fingerprint'}
                 loading={busy}
                 onPress={() => submit()}
