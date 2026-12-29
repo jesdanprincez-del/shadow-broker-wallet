@@ -45,6 +45,16 @@ export interface BatchResult {
   error?: RpcError;
 }
 
+/** Per-endpoint result returned by `callAll`. */
+export interface EndpointCallResult {
+  url: string;
+  result?: any;
+  error?: Error;
+}
+
+/** Keep JSON-RPC batches within common public-provider limits. */
+export const RPC_BATCH_CHUNK_SIZE = 80;
+
 const DEFAULT_TIMEOUT = 12000;
 
 function isRetryableRpcError(err: RpcError): boolean {
@@ -188,6 +198,15 @@ export class RpcClient {
     if (!calls.length) {
       return [];
     }
+    const results: BatchResult[] = [];
+    for (let start = 0; start < calls.length; start += RPC_BATCH_CHUNK_SIZE) {
+      const chunk = calls.slice(start, start + RPC_BATCH_CHUNK_SIZE);
+      results.push(...(await this.batchChunk(chunk)));
+    }
+    return results;
+  }
+
+  private async batchChunk(calls: RpcCall[]): Promise<BatchResult[]> {
     const count = this.urls.length;
     let lastError: Error | null = null;
 
@@ -217,8 +236,7 @@ export class RpcClient {
             byId.set(item.id, item);
           }
         }
-        this.cursor = index;
-        return calls.map((_, i) => {
+        const mapped: BatchResult[] = calls.map((_, i) => {
           const item = byId.get(baseId + i);
           if (!item) {
             return { error: new RpcError('Missing batch response') };
@@ -228,6 +246,18 @@ export class RpcClient {
           }
           return { result: item.result };
         });
+        // If a provider rate-limited every call in the chunk, treat it like a
+        // provider-level failure and rotate instead of accepting an empty quote.
+        const firstError = mapped[0]?.error;
+        if (
+          mapped.length > 0 &&
+          firstError &&
+          mapped.every(item => item.error && isRetryableRpcError(item.error))
+        ) {
+          throw firstError;
+        }
+        this.cursor = index;
+        return mapped;
       } catch (e) {
         lastError = e as Error;
         if (e instanceof RpcError && !isRetryableRpcError(e)) {
@@ -242,6 +272,39 @@ export class RpcClient {
     const chain = getChain(this.chainId);
     throw new NetworkError(
       `Unable to reach ${chain.name} RPC endpoints. Check your connection and try again.`,
+    );
+  }
+
+  /**
+   * Query every configured endpoint in parallel and return each result/error.
+   * Used for reads that must not trust a single lagging node (allowance and
+   * receipt polling after an approval or swap is broadcast).
+   */
+  async callAll(
+    method: string,
+    params: unknown[] = [],
+    opts: { timeoutMs?: number } = {},
+  ): Promise<EndpointCallResult[]> {
+    const timeoutMs = opts.timeoutMs ?? this.timeoutMs;
+    const baseId = this.nextId;
+    this.nextId += this.urls.length;
+    return Promise.all(
+      this.urls.map(async (url, i) => {
+        try {
+          await this.ensureChain(url);
+          const json: JsonRpcResponse = await this.post(
+            url,
+            { jsonrpc: '2.0', id: baseId + i, method, params },
+            timeoutMs,
+          );
+          if (json?.error) {
+            throw toRpcError(json.error, `${method} failed`);
+          }
+          return { url, result: json?.result };
+        } catch (e) {
+          return { url, error: e as Error };
+        }
+      }),
     );
   }
 

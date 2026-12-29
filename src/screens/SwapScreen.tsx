@@ -574,6 +574,24 @@ export function SwapScreen() {
         return enforceReviewedMinOut(q, quote.minOut);
       };
 
+      const checkSwapBalances = async (q: SwapQuote, gasLimit: bigint, gasPrice: bigint) => {
+        const fee = gasLimit * gasPrice;
+        const latestNative = await fetchNativeBalance(rpc, account.address);
+        if (tokenIn.native) {
+          if (q.amountIn + fee > latestNative) {
+            throw new Error(`Insufficient ${chain.nativeSymbol} to cover the swap plus the network fee (${formatTokenAmount(fee, 18, 8)} ${chain.nativeSymbol}).`);
+          }
+          return;
+        }
+        const latestToken = await fetchTokenBalance(rpc, account.address, tokenIn);
+        if (latestToken < q.amountIn) {
+          throw new Error(`Insufficient ${tokenIn.symbol} balance.`);
+        }
+        if (latestNative < fee) {
+          throw new Error(`Insufficient ${chain.nativeSymbol} to pay the network fee (${formatTokenAmount(fee, 18, 8)} ${chain.nativeSymbol}).`);
+        }
+      };
+
       /* 1 — refresh the quote so amounts, reserves and impact are current */
       setExecStage('Refreshing quote…');
       // Lock the execution to the DEX and path that produced the reviewed quote
@@ -591,9 +609,15 @@ export function SwapScreen() {
         const approveLimit = withGasBuffer(approveEst, APPROVAL_GAS_BUFFER_BPS);
         const approveGasPrice = await fetchGasPrice(rpc);
         const approveFee = approveLimit * approveGasPrice;
+        // Make sure the wallet can pay for the swap too before spending an
+        // approval fee; otherwise the user pays for an approval they can't use.
+        const reserveSwapGas = gas && gas.swapGasExact ? gas.swapGas : FALLBACK_SWAP_GAS;
+        const approvalAndSwapReserve = approveFee + reserveSwapGas * approveGasPrice;
         const nativeForApproval = await fetchNativeBalance(rpc, account.address);
-        if (nativeForApproval < approveFee) {
-          throw new Error(`Insufficient ${chain.nativeSymbol} to pay the approval fee (${formatTokenAmount(approveFee, 18, 8)} ${chain.nativeSymbol}).`);
+        if (nativeForApproval < approvalAndSwapReserve) {
+          throw new Error(
+            `Insufficient ${chain.nativeSymbol} to cover the approval plus the swap network fee (about ${formatTokenAmount(approvalAndSwapReserve, 18, 8)} ${chain.nativeSymbol}). Add ${chain.nativeSymbol} before approving.`,
+          );
         }
         setExecStage('Authenticate to approve…');
         const pkApprove = await wallet.authorizePrivateKey(
@@ -638,15 +662,15 @@ export function SwapScreen() {
 
         /* 3 — wait until the allowance is visible, then re-quote */
         setExecStage('Verifying allowance…');
-        // Public RPC nodes can lag a block behind; poll briefly so a fresh
-        // approval does not fail the swap on the first post-receipt read.
+        // Public RPC nodes can lag a block behind; poll all endpoints so a
+        // fresh approval is visible as soon as any node catches up.
         const allowanceVisible = await waitForAllowance(
           rpc,
           tokenIn.address,
           account.address,
           fresh.router,
           fresh.amountIn,
-          { timeoutMs: 20000, pollMs: 2000 },
+          { timeoutMs: 30000, pollMs: 1500 },
         );
         if (!allowanceVisible) {
           throw new Error(
@@ -660,41 +684,41 @@ export function SwapScreen() {
         }
       }
 
-      /* 4 — build, estimate and sign the swap */
+      /* 4 — estimate the swap before asking for authentication */
       setExecStage('Estimating network fee…');
-      const swapEstimate = await estimateSwapGas(rpc, chain, fresh, account.address, {
+      let swapEstimate = await estimateSwapGas(rpc, chain, fresh, account.address, {
         forceFeeOnTransfer: feeOnTransferMode,
       });
-      const swapLimit = swapEstimate.gas;
-      const swapGasPrice = await fetchGasPrice(rpc);
-      const swapFee = swapLimit * swapGasPrice;
-      const latestNative = await fetchNativeBalance(rpc, account.address);
-      if (tokenIn.native) {
-        if (fresh.amountIn + swapFee > latestNative) {
-          throw new Error(`Insufficient ${chain.nativeSymbol} to cover the swap plus the network fee.`);
-        }
-      } else {
-        const latestToken = await fetchTokenBalance(rpc, account.address, tokenIn);
-        if (latestToken < fresh.amountIn) {
-          throw new Error(`Insufficient ${tokenIn.symbol} balance.`);
-        }
-        if (latestNative < swapFee) {
-          throw new Error(`Insufficient ${chain.nativeSymbol} to pay the network fee (${formatTokenAmount(swapFee, 18, 8)} ${chain.nativeSymbol}).`);
-        }
-      }
+      let swapGasPrice = await fetchGasPrice(rpc);
+      await checkSwapBalances(fresh, swapEstimate.gas, swapGasPrice);
 
       setExecStage('Authenticate to swap…');
       const pkSwap = await wallet.authorizePrivateKey(
         account.id,
         `Swap ${tokenIn.symbol} for ${tokenOut.symbol} on ${fresh.dexName}`,
       );
+
+      /* 5 — final preflight after authentication: re-quote the locked route,
+         enforce the reviewed minimum, re-simulate exact calldata and re-check
+         balances so a slow biometric prompt cannot sign a stale trade. */
+      setExecStage('Final preflight…');
+      fresh = await refreshQuote(' during final preflight');
+      if (!tokenIn.native && fresh.needsApproval) {
+        throw new Error('The token allowance is no longer sufficient. Refresh the quote and approve again.');
+      }
+      swapEstimate = await estimateSwapGas(rpc, chain, fresh, account.address, {
+        forceFeeOnTransfer: feeOnTransferMode,
+      });
+      swapGasPrice = await fetchGasPrice(rpc);
+      await checkSwapBalances(fresh, swapEstimate.gas, swapGasPrice);
+
       setExecStage('Swap in your wallet…');
       const swapAction = swapEstimate.request;
       const swapRes = await signAndBroadcast(rpc, pkSwap, chain.chainId, {
         to: swapAction.to,
         data: swapAction.data,
         value: swapAction.value,
-        gasLimit: swapLimit,
+        gasLimit: swapEstimate.gas,
         gasPrice: swapGasPrice,
       });
       activity.addActivity({
@@ -1186,7 +1210,7 @@ export function SwapScreen() {
         />
         <View style={{ marginTop: 12 }}>
           <Note tone="neutral" icon="shieldCheck">
-            Swaps route through the highest-output verified V2-compatible router on {chain.shortName} ({availableDexes.map(d => d.name).join(', ')}) using direct pairs, 2-hop routes through WBNB{chain.chainId === 56 ? ', USDT, USDC, BUSD and FDUSD' : ''}, and a 3-hop fallback through two hubs when no shorter route exists. Each router's factory() and WETH() are verified on-chain before use; quotes come from live pool reserves and the selected route is locked through approval and execution. Execution re-quotes, refuses to sign below the minimum output you reviewed, verifies the allowance after approval, and uses the exact calldata that passed gas simulation. If no verified pool route exists, or price impact is extreme, swapping is disabled. Low-liquidity pools can be highly volatile — check price impact.
+            Swaps route through the highest-output verified V2-compatible router on {chain.shortName} ({availableDexes.map(d => d.name).join(', ')}) using direct pairs, 2-hop routes through WBNB{chain.chainId === 56 ? ', USDT, USDC, BUSD, FDUSD, CAKE, BTCB and ETH' : ''}, and a 3-hop fallback through two hubs when no shorter route exists. Each router's factory() and WETH() are verified on-chain before use; quotes come from live pool reserves and the selected route is locked through approval and execution. Execution re-quotes and refuses to sign below the minimum output you reviewed, checks allowance across all RPC endpoints after approval, and runs a final re-quote, balance check and gas simulation after authentication so the exact calldata signed is the calldata that just passed simulation. If no verified pool route exists, or price impact is extreme, swapping is disabled. Low-liquidity pools can be highly volatile — check price impact.
           </Note>
         </View>
       </ScrollView>
@@ -1324,6 +1348,9 @@ export function SwapScreen() {
                 Swap gas is re-estimated after the approval confirms. Unused gas limit is never charged.
               </Text>
             ) : null}
+            <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, marginTop: 4, lineHeight: 17 }}>
+              After you authenticate, the locked route is re-quoted and simulated once more with a fresh balance check. If the price moved below your reviewed minimum, nothing is signed.
+            </Text>
 
             {highImpact ? (
               <View style={{ marginTop: 12 }}>

@@ -48,6 +48,9 @@ function mapRevertReason(reason: string): string {
   if (/INSUFFICIENT_AMOUNT/.test(upper)) {
     return 'The trade amount is too small for this pool. Try a larger amount.';
   }
+  if (/OUT OF GAS|GAS REQUIRED EXCEEDS ALLOWANCE|ALWAYS FAILING TRANSACTION/.test(upper)) {
+    return 'The swap simulation ran out of gas or would revert. Refresh the quote, check slippage and try again.';
+  }
   if (/INSUFFICIENT_ALLOWANCE|ALLOWANCE/.test(upper) && /INSUFFICIENT|LOW|EXCEED/.test(upper)) {
     return 'Token allowance is too low. Approve the token again and retry.';
   }
@@ -117,8 +120,14 @@ export function describeTxError(e: unknown): string {
   if (lower.includes('replacement transaction underpriced')) {
     return 'A previous transaction with this nonce is still pending.';
   }
+  if (lower.includes('transaction underpriced') || lower.includes('fee too low')) {
+    return 'The network fee was rejected as too low. Refresh the estimate and try again.';
+  }
   if (lower.includes('intrinsic gas too low')) {
     return 'Network fee limit too low. Refresh the estimate and try again.';
+  }
+  if (lower.includes('txpool is full') || lower.includes('transaction pool is full') || lower.includes('pool is full')) {
+    return 'The network transaction pool is full right now. Wait a few seconds and try again.';
   }
   if (lower.includes('already known') || lower.includes('already exists')) {
     return 'Transaction is already pending on the network.';
@@ -304,8 +313,9 @@ export async function fetchAllowance(
 
 /**
  * Poll the ERC-20 allowance after an approval receipt. Public RPC nodes can be
- * a block behind, so a brief wait avoids failing a swap merely because the new
- * allowance is not visible on the first read.
+ * a block behind and the preferred endpoint can stay stale, so every poll asks
+ * all configured endpoints in parallel and succeeds as soon as any one of them
+ * reports enough allowance.
  */
 export async function waitForAllowance(
   rpc: RpcClient,
@@ -318,14 +328,42 @@ export async function waitForAllowance(
   if (required <= 0n) {
     return true;
   }
-  const timeoutMs = opts.timeoutMs ?? 15000;
+  const timeoutMs = opts.timeoutMs ?? 30000;
   const pollMs = opts.pollMs ?? 1500;
   const started = Date.now();
+  const data = erc20Interface.encodeFunctionData('allowance', [owner, spender]);
+  const probe = async (): Promise<boolean> => {
+    if (typeof rpc.callAll === 'function') {
+      const results = await rpc.callAll(
+        'eth_call',
+        [{ to: tokenAddress, data }, 'latest'],
+        { timeoutMs: 3500 },
+      );
+      for (const item of results) {
+        if (item.error || typeof item.result !== 'string') {
+          continue;
+        }
+        try {
+          const [value] = erc20Interface.decodeFunctionResult('allowance', item.result);
+          if (BigInt(value) >= required) {
+            return true;
+          }
+        } catch {
+          // Ignore malformed responses from one endpoint; other endpoints may agree.
+        }
+      }
+      return false;
+    }
+    try {
+      return (await fetchAllowance(rpc, tokenAddress, owner, spender)) >= required;
+    } catch {
+      return false;
+    }
+  };
   // eslint-disable-next-line no-constant-condition
   while (true) {
     try {
-      const allowance = await fetchAllowance(rpc, tokenAddress, owner, spender);
-      if (allowance >= required) {
+      if (await probe()) {
         return true;
       }
     } catch {
@@ -451,9 +489,8 @@ export interface ReceiptInfo {
   fee: bigint;
 }
 
-export async function fetchReceipt(rpc: RpcClient, hash: string): Promise<ReceiptInfo | null> {
-  const receipt = await rpc.call('eth_getTransactionReceipt', [hash]);
-  if (!receipt) {
+function parseReceipt(receipt: any): ReceiptInfo | null {
+  if (!receipt || typeof receipt !== 'object') {
     return null;
   }
   const gasUsed = hexToBigInt(receipt.gasUsed);
@@ -467,6 +504,11 @@ export async function fetchReceipt(rpc: RpcClient, hash: string): Promise<Receip
   };
 }
 
+export async function fetchReceipt(rpc: RpcClient, hash: string): Promise<ReceiptInfo | null> {
+  const receipt = await rpc.call('eth_getTransactionReceipt', [hash]);
+  return parseReceipt(receipt);
+}
+
 export async function waitForReceipt(
   rpc: RpcClient,
   hash: string,
@@ -478,9 +520,23 @@ export async function waitForReceipt(
   // eslint-disable-next-line no-constant-condition
   while (true) {
     try {
-      const receipt = await fetchReceipt(rpc, hash);
-      if (receipt) {
-        return receipt;
+      if (typeof rpc.callAll === 'function') {
+        // Receipts can also lag on one node; any endpoint reporting the
+        // receipt is enough because the hash commits to the signed payload.
+        const results = await rpc.callAll('eth_getTransactionReceipt', [hash], { timeoutMs: 4000 });
+        for (const item of results) {
+          if (!item.error && item.result) {
+            const receipt = parseReceipt(item.result);
+            if (receipt) {
+              return receipt;
+            }
+          }
+        }
+      } else {
+        const receipt = await fetchReceipt(rpc, hash);
+        if (receipt) {
+          return receipt;
+        }
       }
     } catch {
       // transient RPC error: keep polling until timeout

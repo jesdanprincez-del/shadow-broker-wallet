@@ -17,6 +17,7 @@ import {
   routerInterface,
   swapBnbRequirement,
   swapDeadline,
+  swapHubsForChain,
   verifyPancakeRouter,
   type SwapQuote,
 } from '../swap';
@@ -761,6 +762,56 @@ describe('multi-hop swap routes', () => {
     expect(locked.pairs).toEqual([pairP1, pairP2]);
     expect(locked.amountOut).toBe(150n * E18);
     expect(locked.routeSymbols).toEqual(['TKA', 'WBNB', 'TKB']);
+  });
+
+  it('includes the expanded mainnet hubs and discovers routes through CAKE, BTCB and ETH', async () => {
+    expect(swapHubsForChain(MAINNET).map(h => h.symbol)).toEqual([
+      'WBNB',
+      'USDT',
+      'USDC',
+      'BUSD',
+      'FDUSD',
+      'CAKE',
+      'BTCB',
+      'ETH',
+    ]);
+    expect(swapHubsForChain(TESTNET).map(h => h.symbol)).toEqual(['WBNB']);
+
+    const blueChips = swapHubsForChain(MAINNET).filter(h => ['CAKE', 'BTCB', 'ETH'].includes(h.symbol));
+    expect(blueChips).toHaveLength(3);
+    expect(blueChips.every(h => /^0x[0-9a-fA-F]{40}$/.test(h.address))).toBe(true);
+
+    const { pancake } = buildRoutes();
+    const pair1 = '0x0000000000000000000000000000000000000041';
+    const pair2 = '0x0000000000000000000000000000000000000042';
+    for (const hub of blueChips) {
+      const pairs: RpcPair[] = [
+        { dex: pancake, pair: pair1, tokenA: TKA.address, tokenB: hub.address, reserveA: 10_000n * E18, reserveB: 10_000n * E18 },
+        { dex: pancake, pair: pair2, tokenA: hub.address, tokenB: TKB.address, reserveA: 10_000n * E18, reserveB: 10_000n * E18 },
+      ];
+      const path = [TKA.address.toLowerCase(), hub.address, TKB.address.toLowerCase()];
+      const key = `${pancake.router.toLowerCase()}:${path.map(p => p.toLowerCase()).join(',')}`;
+      const amounts: Record<string, bigint[]> = {
+        [key]: [100n * E18, 98n * E18, 96n * E18],
+      };
+      const rpc = routeRpc(pairs, amounts);
+      const quote = await getSwapQuoteForDex(
+        {
+          rpc,
+          chain: MAINNET,
+          tokenIn: TKA,
+          tokenOut: TKB,
+          amountIn: 100n * E18,
+          owner: OWNER,
+          slippageBps: 50,
+        },
+        'pancakeswap-v2',
+      );
+      expect(quote.hopCount).toBe(2);
+      expect(quote.path).toEqual(path);
+      expect(quote.routeSymbols).toEqual(['TKA', hub.symbol, 'TKB']);
+      expect(quote.amountOut).toBe(96n * E18);
+    }
   });
 
   it('rejects a locked route when a hop pool is missing', async () => {

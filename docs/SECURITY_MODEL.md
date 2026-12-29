@@ -1,4 +1,4 @@
-# Security Model — SHADOWLYNX WALLET v1.5.0
+# Security Model — SHADOWLYNX WALLET v1.6.0
 
 This document describes how the wallet protects secrets, what it defends
 against, and where the limits are. It is written for users and reviewers. It is
@@ -85,7 +85,7 @@ not a substitute for an independent audit — none has been performed.
    as `WRONG_PIN`. The PIN is never stored or compared directly.
 5. Changing the PIN re-wraps the same DEK; the vault ciphertext is not
    re-encrypted. Switching between modes also keeps the same vault and DEK.
-6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.5.0:
+6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.6.0:
    online guessing on the device is limited only by PBKDF2 cost and by the
    attacker needing the Keystore pepper (which on a non-compromised device
    cannot be extracted). This is a known limitation; see § 7.
@@ -139,7 +139,7 @@ Keychain entries.
   The approval is a separate, previewed and confirmed transaction.
 - **Multi-hop routing is bounded and checked per hop.** For each verified DEX
   the wallet considers the direct pair plus 2-hop paths through WBNB (and USDT,
-  USDC, BUSD and FDUSD on mainnet). Only when no direct or 2-hop route exists
+  USDC, BUSD, FDUSD, CAKE, BTCB and ETH on mainnet). Only when no direct or 2-hop route exists
   does it search a 3-hop fallback through two distinct hubs on that same
   verified factory (`in → hub A → hub B → out`), capped at 4 path addresses.
   Every hop's pair address is read from that DEX's verified factory and
@@ -154,11 +154,18 @@ Keychain entries.
   and path, re-checks the ≥ 10 % price-impact block, and refuses to proceed if
   the fresh output is below the minimum output the user reviewed. If the fresh
   output is above that floor but the fresh `minOut` is lower, `minOut` is
-  tightened to the reviewed floor. After an exact-amount approval confirms, the
-  wallet polls `allowance()` for up to 20 s to tolerate lagging public RPCs,
-  re-quotes, and re-reads native and token balances before signing. Gas
-  estimation adds a 25 % buffer, and common router reverts are mapped to
-  actionable messages.
+  tightened to the reviewed floor. Before an approval is sent, the wallet also
+  checks that the native balance covers both the approval fee and a conservative
+  swap-fee reserve. After an exact-amount approval confirms, the wallet polls
+  `allowance()` for up to 30 s across every configured RPC endpoint (so one
+  lagging node cannot stall the swap), re-quotes, and re-reads native and token
+  balances. After the user authenticates for the swap, it re-quotes the locked
+  route, re-applies the reviewed-minimum guard, and re-simulates the exact
+  calldata with fresh balances and gas price immediately before signing; if
+  that preflight fails, nothing is signed. Gas estimation adds a 25 % buffer,
+  common router reverts are mapped to actionable messages, and large JSON-RPC
+  batches are chunked and retried on another endpoint when a provider
+  rate-limits the whole chunk.
 - **Fee-on-transfer tokens.** Standard V2 swap calls revert on taxed tokens
   because `getAmountsOut()` ignores the transfer tax. The user can enable
   **Fee-on-transfer token** mode, and gas estimation automatically falls back
@@ -186,7 +193,12 @@ Keychain entries.
 
 ## 6. Network and external services
 
-- Public, keyless RPC endpoints listed in `src/core/chains.ts`; no API keys.
+- Public, keyless RPC endpoints listed in `src/core/chains.ts` (eight mainnet
+  endpoints, four testnet); no API keys. Requests fail over between endpoints
+  with per-endpoint chain-ID verification; large quote batches are chunked to
+  stay within provider limits and rotate when a provider rate-limits a whole
+  chunk; post-approval allowance and receipt polling queries all configured
+  endpoints in parallel to tolerate lagging nodes.
 - All endpoints use HTTPS. Cleartext HTTP is disabled in release builds
   (`usesCleartextTraffic=false`); the debug manifest allows it only for Metro.
 - No backend, no analytics, no crash reporting, no remote config.
@@ -244,7 +256,7 @@ Keychain entries.
 | Malware on a non-rooted device | App sandbox, `FLAG_SECURE`, Keystore-bound keys | Accessibility services / screen readers could observe an unlocked screen; overlay attacks |
 | Rooted / compromised device | None — the OS is untrusted | All bets off; Keystore may be bypassed |
 | Offline brute force of PIN after extracting app data | PBKDF2 150k + 256-bit Keystore pepper (must also be extracted) | On rooted devices or with a hardware extract, a 6-digit PIN (10^6 space) is weak; use device-auth mode or a strong device lock |
-| Online PIN brute force in the app UI | None in v1.5.0 (no rate limit) | Should be added; keep device-auth mode |
+| Online PIN brute force in the app UI | None in v1.6.0 (no rate limit) | Should be added; keep device-auth mode |
 | Malicious or misconfigured DEX router / fake hop pool | Router `factory()` and `WETH()` verified on-chain before use; every hop pair is fetched from that router's verified factory; route path locked through approval and execution; per-hop and combined price-impact guards | A compromised verified router/factory or a malicious token contract could still behave unexpectedly; users should review route and impact warnings |
 | Manipulated intermediate token in multi-hop pricing | Route and terminal anchor shown on token details; final-hop liquidity warning; low-liquidity prices excluded from total; feature can be disabled | An attacker can seed a deep-looking intermediate pool or move its price; derived prices are display-only and not proof of value |
 | Malicious RPC node | Multi-endpoint failover, chain-ID check, on-chain swap verification, `minOut` | Censorship, stale balances, misleading fee estimates |
@@ -259,11 +271,12 @@ Keychain entries.
 | Unsolicited scam / dust token | Never auto-imported; identified contract and live balance shown in review banner with scam warning; Dismiss persists locally; metadata sanitized | User may still manually add or interact with a malicious token elsewhere; token contracts can lie about symbol/name |
 | Malicious or compromised token-list source | Exact contract-address matching; https-only validation; allowlisted image hosts; per-source isolation and retry; stale cache fallback | A compromised allowlisted host could serve altered images or track IPs; logos are cosmetic and never prove legitimacy |
 | Malicious third-party pool feed / dApp link | HTTPS-only constructed links, defensive parsing, no transaction building from feed data, external links require a tap; curated directory | External sites can still phish or change content; third-party feeds can be wrong, delayed or rate-limited |
-| Swap price drifts between review and signing | Locked DEX/router/path refresh, re-checked ≥ 10 % impact block, reviewed-minimum guard refuses or tightens `minOut`; exact calldata simulated before signing | Shallow pools remain manipulable by trades; slippage and price impact are not guarantees of fair value |
+| Swap price drifts between review and signing | Locked DEX/router/path refresh, re-checked ≥ 10 % impact block, reviewed-minimum guard refuses or tightens `minOut`; post-authentication re-quote and exact calldata simulation immediately before signing | Shallow pools remain manipulable by trades; slippage and price impact are not guarantees of fair value |
 | Fee-on-transfer / transfer-tax token | Optional and automatic fee-on-transfer-compatible router method with simulation of the exact calldata, same locked path and `minOut`; warnings to raise slippage to cover tax | Router must support the method; tax can exceed slippage or change; token contracts can behave maliciously |
-| Stale allowance or balance across approval and swap | Allowance polling after approval receipt, locked router spender, fresh re-quote and balance reads before signing | Public RPC lag can still require a retry; approval remains an on-chain transaction with its own fee |
+| Stale allowance or balance across approval and swap | All-endpoint allowance and receipt polling after approval, locked router spender, pre-approval native-fee reserve, post-authentication re-quote, balance reads and simulation before signing | Network-wide lag or failed broadcast can still require a retry; approval remains an on-chain transaction with its own fee |
+| RPC rate limiting or oversized batch | Endpoint rotation, batch chunking, retry of fully rate-limited chunks, all-endpoint allowance/receipt polling | All public providers can rate-limit at once; the app reports failure instead of fabricating quotes or receipts |
 
-## 8. Out of scope for v1.5.0
+## 8. Out of scope for v1.6.0
 
 - iOS.
 - Secure enclave attestation / anti-tamper / root detection.
@@ -280,12 +293,13 @@ Keychain entries.
 
 ## 9. Verification quick reference
 
-- Tests: `npm test -- --runInBand` (177 tests across 16 suites at v1.5.0;
-  mocks only, no network, public BIP-39 / private-key test vectors). The v1.5.0
-  swap-execution hardening (3-hop fallback, fee-on-transfer handling,
-  reviewed-minimum guard, allowance polling, revert mapping) and the earlier
-  multi-DEX/multi-hop, pricing-graph, tiny-value and custom-decimal changes
-  have not been runtime-tested on a physical Android device.
+- Tests: `npm test -- --runInBand` (184 tests across 16 suites at v1.6.0;
+  mocks only, no network, public BIP-39 / private-key test vectors). The v1.6.0
+  swap-reliability work (expanded CAKE/BTCB/ETH hubs, all-endpoint
+  allowance/receipt polling, batch chunking/failover, post-authentication
+  preflight, pre-approval fee reserve) and the earlier v1.5.0 swap-execution
+  hardening, multi-DEX/multi-hop, pricing-graph, tiny-value and custom-decimal
+  changes have not been runtime-tested on a physical Android device.
 - Type-check and lint: `npm run typecheck && npm run lint`.
 - Release signature: `apksigner verify --print-certs SHADOWLYNX-WALLET.apk`.
 - Keys touched by the app in Android Keystore:

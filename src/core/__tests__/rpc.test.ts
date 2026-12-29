@@ -1,4 +1,12 @@
-import { NetworkError, RpcClient, RpcError, getRpc, isNetworkError, resetRpcClients } from '../rpc';
+import {
+  NetworkError,
+  RPC_BATCH_CHUNK_SIZE,
+  RpcClient,
+  RpcError,
+  getRpc,
+  isNetworkError,
+  resetRpcClients,
+} from '../rpc';
 
 interface MockRequest {
   url: string;
@@ -138,6 +146,68 @@ describe('RpcClient', () => {
     const rpc = new RpcClient(56, ['https://a.test'], 2000);
     await expect(rpc.batch([])).resolves.toEqual([]);
     expect(mock).not.toHaveBeenCalled();
+  });
+
+  it('rotates to another endpoint when every item in a batch was rate-limited', async () => {
+    const batchUrls: string[] = [];
+    installFetch(({ url, body }) => {
+      if (!Array.isArray(body)) {
+        return { jsonrpc: '2.0', id: body.id, result: '0x38' };
+      }
+      batchUrls.push(url);
+      if (url === 'https://a.test') {
+        return body.map((item: any) => ({
+          jsonrpc: '2.0',
+          id: item.id,
+          error: { code: 429, message: 'too many requests' },
+        }));
+      }
+      return body.map((item: any) => ({ jsonrpc: '2.0', id: item.id, result: '0x1' }));
+    });
+    const rpc = new RpcClient(56, ['https://a.test', 'https://b.test'], 2000);
+    const results = await rpc.batch([
+      { method: 'eth_call', params: [] },
+      { method: 'eth_call', params: [] },
+    ]);
+    expect(batchUrls).toEqual(['https://a.test', 'https://b.test']);
+    expect(results).toEqual([{ result: '0x1' }, { result: '0x1' }]);
+  });
+
+  it('chunks large batches within the provider limit and preserves order', async () => {
+    let batchRequests = 0;
+    installFetch(({ body }) => {
+      if (!Array.isArray(body)) {
+        return { jsonrpc: '2.0', id: body.id, result: '0x38' };
+      }
+      batchRequests += 1;
+      expect(body.length).toBeLessThanOrEqual(RPC_BATCH_CHUNK_SIZE);
+      return body.map((item: any) => ({ jsonrpc: '2.0', id: item.id, result: String(item.id) }));
+    });
+    const rpc = new RpcClient(56, ['https://a.test'], 2000);
+    const total = RPC_BATCH_CHUNK_SIZE * 2 + 1;
+    const calls = Array.from({ length: total }, () => ({ method: 'eth_blockNumber', params: [] }));
+    const results = await rpc.batch(calls);
+    expect(batchRequests).toBe(3);
+    expect(results).toHaveLength(total);
+    expect(results.every(r => typeof r.result === 'string')).toBe(true);
+  });
+
+  it('queries every endpoint in parallel and returns per-endpoint results or errors', async () => {
+    installFetch(({ url, body }) => {
+      if (body.method === 'eth_chainId') {
+        return { jsonrpc: '2.0', id: body.id, result: url === 'https://a.test' ? '0x1' : '0x38' };
+      }
+      if (url === 'https://b.test') {
+        return { jsonrpc: '2.0', id: body.id, error: { code: 429, message: 'too many requests' } };
+      }
+      return { jsonrpc: '2.0', id: body.id, result: '0x2a' };
+    });
+    const rpc = new RpcClient(56, ['https://a.test', 'https://b.test', 'https://c.test'], 2000);
+    const results = await rpc.callAll('eth_gasPrice');
+    expect(results).toHaveLength(3);
+    expect(results[0].error).toBeInstanceOf(NetworkError);
+    expect(results[1].error).toBeInstanceOf(RpcError);
+    expect(results[2].result).toBe('0x2a');
   });
 
   it('rejects an empty endpoint list', () => {

@@ -98,13 +98,17 @@ const MAINNET_ROUTE_HUBS: SwapHub[] = [
   { address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', symbol: 'USDC' },
   { address: '0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56', symbol: 'BUSD' },
   { address: '0xc5f0f7b66764F6ec8C8Dff7BA683102295E16409', symbol: 'FDUSD' },
+  { address: '0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82', symbol: 'CAKE' },
+  { address: '0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c', symbol: 'BTCB' },
+  { address: '0x2170Ed0880ac9A755fd29B2688956BD959F933F8', symbol: 'ETH' },
 ];
 
 /**
  * Intermediate tokens considered when looking for 2-hop and 3-hop routes.
  * WBNB (the wrapped native coin) is always included; mainnet also considers
- * the deepest stablecoins. Extra pools are only used if they exist on the
- * verified factory and every intermediate token must come from this list.
+ * the deepest stables and major blue-chip bridge assets (CAKE, BTCB, ETH).
+ * Extra pools are only used if they exist on the verified factory and every
+ * intermediate token must come from this fixed list.
  */
 export function swapHubsForChain(chain: ChainConfig): SwapHub[] {
   const wbnb = { address: chain.pancake.wbnb, symbol: 'WBNB' };
@@ -136,7 +140,7 @@ export interface SwapQuote {
    */
   priceImpactBps: number;
   reserveIn: bigint;
-  /** Full router path (2 addresses for a direct pair, 3 for a 2-hop route). */
+  /** Full router path (2 addresses direct, 3 for 2-hop, 4 for 3-hop fallback). */
   path: string[];
   /** Pair contracts for every hop, in path order. */
   pairs: string[];
