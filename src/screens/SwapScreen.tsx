@@ -25,6 +25,7 @@ import {
   Note,
   Pill,
   SheetModal,
+  ToggleRow,
 } from '../components/ui';
 import { TokenIcon } from '../components/TokenIcon';
 import { Icon } from '../components/Icon';
@@ -38,25 +39,28 @@ import {
   validateAmountInput,
 } from '../core/precision';
 import { shortAddress } from '../core/validation';
-import { APPROVAL_GAS_BUFFER_BPS, SWAP_GAS_BUFFER_BPS } from '../core/config';
+import { APPROVAL_GAS_BUFFER_BPS } from '../core/config';
 import { getRpc, isNetworkError } from '../core/rpc';
 import {
   describeTxError,
   estimateGas,
   fetchGasPrice,
+  fetchNativeBalance,
+  fetchTokenBalance,
   signAndBroadcast,
+  waitForAllowance,
   waitForReceipt,
   withGasBuffer,
 } from '../core/evm';
 import {
   SwapUnavailableError,
   buildApprovalRequest,
-  buildSwapRequest,
+  enforceReviewedMinOut,
+  estimateSwapGas,
   getSwapQuoteForDex,
   getSwapQuotes,
   isExtremePriceImpact,
   isHighPriceImpact,
-  swapDeadline,
   type SwapQuote,
 } from '../core/swap';
 import { dexesForChain } from '../core/dexes';
@@ -70,6 +74,7 @@ interface GasInfo {
   swapGas: bigint;
   approveGas: bigint;
   swapGasExact: boolean;
+  feeOnTransfer: boolean;
 }
 
 interface SwapResultState {
@@ -85,10 +90,11 @@ interface SwapResultState {
   minOut: bigint;
   dexName: string;
   routeSymbols: string[];
+  feeOnTransfer: boolean;
 }
 
 const FALLBACK_SWAP_GAS = 300_000n;
-const SLIPPAGE_PRESETS = [10, 50, 100];
+const SLIPPAGE_PRESETS = [10, 50, 100, 300];
 
 function formatPercentFromBps(bps: number): string {
   return `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : bps % 10 === 0 ? 1 : 2)}%`;
@@ -127,6 +133,7 @@ export function SwapScreen() {
   const [pickerFor, setPickerFor] = useState<Side | null>(null);
   const [customSlippageOpen, setCustomSlippageOpen] = useState(false);
   const [customSlippageText, setCustomSlippageText] = useState('');
+  const [feeOnTransferMode, setFeeOnTransferMode] = useState(false);
 
   const [quote, setQuote] = useState<SwapQuote | null>(null);
   const [dexChoice, setDexChoice] = useState<string>('best');
@@ -159,6 +166,11 @@ export function SwapScreen() {
   const tokenIn = useMemo(() => tokens.find(t => keyOf(t) === tokenInKey) ?? nativeToken ?? tokens[0], [tokens, tokenInKey, nativeToken]);
   const tokenOut = useMemo(() => tokens.find(t => keyOf(t) === tokenOutKey) ?? defaultOut ?? tokens[0], [tokens, tokenOutKey, defaultOut]);
   const sameToken = !!tokenIn && !!tokenOut && tokenIn.address.toLowerCase() === tokenOut.address.toLowerCase();
+
+  // Fee-on-transfer mode is a per-pair choice; do not carry it to a different token.
+  useEffect(() => {
+    setFeeOnTransferMode(false);
+  }, [tokenInKey, tokenOutKey]);
 
   // Ensure selections stay valid if the token registry changes (custom token removed, network switch).
   useEffect(() => {
@@ -298,7 +310,6 @@ export function SwapScreen() {
     (async () => {
       try {
         const rpc = getRpc(chain.chainId);
-        const action = buildSwapRequest(chain, quote, owner, swapDeadline());
         const gasPrice = await fetchGasPrice(rpc);
         let approveGas = 0n;
         if (quote.needsApproval && !tokenIn.native) {
@@ -308,9 +319,16 @@ export function SwapScreen() {
         }
         let swapGas: bigint;
         let swapGasExact = true;
+        let usedFeeOnTransfer = feeOnTransferMode;
         try {
-          const estS = await estimateGas(rpc, { from: owner, to: action.to, data: action.data, value: action.value });
-          swapGas = withGasBuffer(estS, SWAP_GAS_BUFFER_BPS);
+          // Tries the standard swap method first, then the balance-checking
+          // fee-on-transfer variant if the standard call reverts. The exact
+          // calldata used for the estimate is reused at signing time.
+          const estS = await estimateSwapGas(rpc, chain, quote, owner, {
+            forceFeeOnTransfer: feeOnTransferMode,
+          });
+          swapGas = estS.gas;
+          usedFeeOnTransfer = estS.feeOnTransfer;
         } catch (e) {
           if (!quote.needsApproval) {
             throw e;
@@ -323,7 +341,7 @@ export function SwapScreen() {
         if (seq !== gasSeq.current) {
           return;
         }
-        setGas({ gasPrice, swapGas, approveGas, swapGasExact });
+        setGas({ gasPrice, swapGas, approveGas, swapGasExact, feeOnTransfer: usedFeeOnTransfer });
         setGasError(null);
       } catch (e) {
         if (seq !== gasSeq.current) {
@@ -341,7 +359,7 @@ export function SwapScreen() {
         }
       }
     })();
-  }, [quote, owner, chain, tokenIn]);
+  }, [quote, owner, chain, tokenIn, feeOnTransferMode]);
 
   useEffect(() => {
     setGas(null);
@@ -533,28 +551,34 @@ export function SwapScreen() {
     const rpc = getRpc(chain.chainId);
     let approvalCompleted = false;
     try {
+      const refreshQuote = async (suffix: string) => {
+        const q = await getSwapQuoteForDex(
+          {
+            rpc,
+            chain,
+            tokenIn,
+            tokenOut,
+            amountIn: quote.amountIn,
+            owner: account.address,
+            slippageBps,
+            routePath: quote.path,
+          },
+          quote.dexId,
+        );
+        if (isExtremePriceImpact(q.priceImpactBps)) {
+          throw new SwapUnavailableError(
+            `Price impact is now ${(q.priceImpactBps / 100).toFixed(2)}%, above the 10% safety limit. Swap cancelled${suffix}.`,
+          );
+        }
+        // Never accept less than the minimum output shown in the review sheet.
+        return enforceReviewedMinOut(q, quote.minOut);
+      };
+
       /* 1 — refresh the quote so amounts, reserves and impact are current */
       setExecStage('Refreshing quote…');
-      // Lock the execution to the DEX that produced the reviewed quote so the
-      // approval spender and swap router can never diverge between steps.
-      let fresh = await getSwapQuoteForDex(
-        {
-          rpc,
-          chain,
-          tokenIn,
-          tokenOut,
-          amountIn: quote.amountIn,
-          owner: account.address,
-          slippageBps,
-          routePath: quote.path,
-        },
-        quote.dexId,
-      );
-      if (isExtremePriceImpact(fresh.priceImpactBps)) {
-        throw new SwapUnavailableError(
-          `Price impact is now ${(fresh.priceImpactBps / 100).toFixed(2)}%, above the 10% safety limit. Swap cancelled.`,
-        );
-      }
+      // Lock the execution to the DEX and path that produced the reviewed quote
+      // so the approval spender and swap router can never diverge between steps.
+      let fresh = await refreshQuote('');
 
       /* 2 — ERC-20 approval (exact amount, never unlimited) */
       if (fresh.needsApproval) {
@@ -567,7 +591,8 @@ export function SwapScreen() {
         const approveLimit = withGasBuffer(approveEst, APPROVAL_GAS_BUFFER_BPS);
         const approveGasPrice = await fetchGasPrice(rpc);
         const approveFee = approveLimit * approveGasPrice;
-        if (nativeBalance == null || nativeBalance < approveFee) {
+        const nativeForApproval = await fetchNativeBalance(rpc, account.address);
+        if (nativeForApproval < approveFee) {
           throw new Error(`Insufficient ${chain.nativeSymbol} to pay the approval fee (${formatTokenAmount(approveFee, 18, 8)} ${chain.nativeSymbol}).`);
         }
         setExecStage('Authenticate to approve…');
@@ -611,49 +636,51 @@ export function SwapScreen() {
         }
         approvalCompleted = true;
 
-        /* 3 — re-quote after approval (allowance now exists) */
-        setExecStage('Preparing swap…');
-        fresh = await getSwapQuoteForDex(
-          {
-            rpc,
-            chain,
-            tokenIn,
-            tokenOut,
-            amountIn: quote.amountIn,
-            owner: account.address,
-            slippageBps,
-            routePath: quote.path,
-          },
-          quote.dexId,
+        /* 3 — wait until the allowance is visible, then re-quote */
+        setExecStage('Verifying allowance…');
+        // Public RPC nodes can lag a block behind; poll briefly so a fresh
+        // approval does not fail the swap on the first post-receipt read.
+        const allowanceVisible = await waitForAllowance(
+          rpc,
+          tokenIn.address,
+          account.address,
+          fresh.router,
+          fresh.amountIn,
+          { timeoutMs: 20000, pollMs: 2000 },
         );
+        if (!allowanceVisible) {
+          throw new Error(
+            'The approval transaction confirmed, but the updated allowance is not visible yet on the public RPC endpoints. Wait a few seconds and tap Confirm swap again — no new approval is needed once the allowance appears.',
+          );
+        }
+        setExecStage('Preparing swap…');
+        fresh = await refreshQuote(' after approval');
         if (fresh.needsApproval) {
           throw new Error('Approval is confirmed but the allowance is not visible yet. Wait a few seconds and try again.');
-        }
-        if (isExtremePriceImpact(fresh.priceImpactBps)) {
-          throw new SwapUnavailableError(
-            `Price impact is now ${(fresh.priceImpactBps / 100).toFixed(2)}%, above the 10% safety limit. Swap cancelled after approval.`,
-          );
         }
       }
 
       /* 4 — build, estimate and sign the swap */
       setExecStage('Estimating network fee…');
-      const swapAction = buildSwapRequest(chain, fresh, account.address, swapDeadline());
-      const swapEst = await estimateGas(rpc, {
-        from: account.address,
-        to: swapAction.to,
-        data: swapAction.data,
-        value: swapAction.value,
+      const swapEstimate = await estimateSwapGas(rpc, chain, fresh, account.address, {
+        forceFeeOnTransfer: feeOnTransferMode,
       });
-      const swapLimit = withGasBuffer(swapEst, SWAP_GAS_BUFFER_BPS);
+      const swapLimit = swapEstimate.gas;
       const swapGasPrice = await fetchGasPrice(rpc);
       const swapFee = swapLimit * swapGasPrice;
+      const latestNative = await fetchNativeBalance(rpc, account.address);
       if (tokenIn.native) {
-        if (fresh.amountIn + swapFee > (balanceIn ?? 0n)) {
+        if (fresh.amountIn + swapFee > latestNative) {
           throw new Error(`Insufficient ${chain.nativeSymbol} to cover the swap plus the network fee.`);
         }
-      } else if (nativeBalance == null || nativeBalance < swapFee) {
-        throw new Error(`Insufficient ${chain.nativeSymbol} to pay the network fee (${formatTokenAmount(swapFee, 18, 8)} ${chain.nativeSymbol}).`);
+      } else {
+        const latestToken = await fetchTokenBalance(rpc, account.address, tokenIn);
+        if (latestToken < fresh.amountIn) {
+          throw new Error(`Insufficient ${tokenIn.symbol} balance.`);
+        }
+        if (latestNative < swapFee) {
+          throw new Error(`Insufficient ${chain.nativeSymbol} to pay the network fee (${formatTokenAmount(swapFee, 18, 8)} ${chain.nativeSymbol}).`);
+        }
       }
 
       setExecStage('Authenticate to swap…');
@@ -662,6 +689,7 @@ export function SwapScreen() {
         `Swap ${tokenIn.symbol} for ${tokenOut.symbol} on ${fresh.dexName}`,
       );
       setExecStage('Swap in your wallet…');
+      const swapAction = swapEstimate.request;
       const swapRes = await signAndBroadcast(rpc, pkSwap, chain.chainId, {
         to: swapAction.to,
         data: swapAction.data,
@@ -695,6 +723,7 @@ export function SwapScreen() {
         decimalsOut: tokenOut.decimals,
         dexName: fresh.dexName,
         routeSymbols: fresh.routeSymbols,
+        feeOnTransfer: swapEstimate.feeOnTransfer,
       };
       setReviewOpen(false);
       setResult(swapSummary);
@@ -758,6 +787,9 @@ export function SwapScreen() {
             <KeyValueRow label="Minimum received" value={`${formatTokenAmount(result.minOut, result.decimalsOut, Math.min(result.decimalsOut, 8))} ${result.symbolOut}`} />
             <KeyValueRow label="Swap source" value={result.dexName} />
             <KeyValueRow label="Route" value={result.routeSymbols.join(' → ')} />
+            {result.feeOnTransfer ? (
+              <KeyValueRow label="Swap method" value="Fee-on-transfer compatible" valueColor={colors.warning} />
+            ) : null}
             <KeyValueRow label="Network" value={`${chain.name} (${chain.chainId})`} />
             <KeyValueRow label="Network fee" value={result.fee != null ? `${formatTokenAmount(result.fee, 18, 8)} ${chain.nativeSymbol}` : 'Pending'} />
             <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 8 }} />
@@ -826,7 +858,7 @@ export function SwapScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Header title="Swap" subtitle="Multi-DEX · direct & 2-hop routes" right={<NetworkBadge />} />
+        <Header title="Swap" subtitle="Multi-DEX · direct, 2-hop & 3-hop routes" right={<NetworkBadge />} />
         <TestnetRibbon />
 
         {/* You pay */}
@@ -1038,6 +1070,9 @@ export function SwapScreen() {
             />
             <KeyValueRow label="DEX source" value={quote.dexName} valueColor={colors.accent} bold />
             <KeyValueRow label="Router" value={`${shortAddress(quote.router, 6)} · factory & WBNB verified on-chain`} valueColor={colors.textSecondary} />
+            {gas?.feeOnTransfer || feeOnTransferMode ? (
+              <KeyValueRow label="Swap method" value="Fee-on-transfer compatible" valueColor={colors.warning} />
+            ) : null}
             {quote.needsApproval ? (
               <View style={{ flexDirection: 'row', marginTop: 8 }}>
                 <Pill label="ONE-TIME APPROVAL REQUIRED" tone="info" icon="shield" />
@@ -1051,7 +1086,7 @@ export function SwapScreen() {
           <Text style={styles.panelLabel}>SLIPPAGE TOLERANCE</Text>
           <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted }}>Saved for future swaps</Text>
         </View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {SLIPPAGE_PRESETS.map(bps => {
             const active = slippageBps === bps;
             return (
@@ -1091,6 +1126,24 @@ export function SwapScreen() {
             </Note>
           </View>
         ) : null}
+
+        {/* Fee-on-transfer compatibility */}
+        <View style={{ marginTop: 14 }}>
+          <Card>
+            <ToggleRow
+              title="Fee-on-transfer token"
+              subtitle="Use the router's balance-checking swap method for tokens that charge a transfer tax. If it is not enabled, the wallet tries the standard method first and falls back automatically when that simulation reverts."
+              value={feeOnTransferMode}
+              onValueChange={setFeeOnTransferMode}
+              testID="swap-fot-toggle"
+            />
+            {feeOnTransferMode && slippageBps < 100 ? (
+              <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.warning, marginTop: 4, lineHeight: 17 }}>
+                Taxed tokens usually need 1%–3% slippage so the on-chain minimum is still met after the transfer fee. Raise slippage if the swap reverts.
+              </Text>
+            ) : null}
+          </Card>
+        </View>
 
         {highImpact ? (
           <View style={{ marginTop: 12 }}>
@@ -1133,7 +1186,7 @@ export function SwapScreen() {
         />
         <View style={{ marginTop: 12 }}>
           <Note tone="neutral" icon="shieldCheck">
-            Swaps route through the highest-output verified V2-compatible router on {chain.shortName} ({availableDexes.map(d => d.name).join(', ')}) using direct pairs and 2-hop routes through WBNB{chain.chainId === 56 ? ', USDT and USDC' : ''}. Each router's factory() and WETH() are verified on-chain before use; quotes come from live pool reserves and the selected route is locked through approval and execution. If no verified pool route exists, or price impact is extreme, swapping is disabled. Low-liquidity pools can be highly volatile — check price impact.
+            Swaps route through the highest-output verified V2-compatible router on {chain.shortName} ({availableDexes.map(d => d.name).join(', ')}) using direct pairs, 2-hop routes through WBNB{chain.chainId === 56 ? ', USDT, USDC, BUSD and FDUSD' : ''}, and a 3-hop fallback through two hubs when no shorter route exists. Each router's factory() and WETH() are verified on-chain before use; quotes come from live pool reserves and the selected route is locked through approval and execution. Execution re-quotes, refuses to sign below the minimum output you reviewed, verifies the allowance after approval, and uses the exact calldata that passed gas simulation. If no verified pool route exists, or price impact is extreme, swapping is disabled. Low-liquidity pools can be highly volatile — check price impact.
           </Note>
         </View>
       </ScrollView>
@@ -1246,6 +1299,9 @@ export function SwapScreen() {
               value={`${quote.dexName} router · ${shortAddress(quote.router, 6)}`}
             />
             <KeyValueRow label="Route" value={quote.routeSymbols.join(' → ')} />
+            {gas?.feeOnTransfer || feeOnTransferMode ? (
+              <KeyValueRow label="Swap method" value="Fee-on-transfer compatible" valueColor={colors.warning} />
+            ) : null}
             <KeyValueRow label="Minimum received" value={`${formatTokenAmount(quote.minOut, tokenOut.decimals, Math.min(tokenOut.decimals, 8))} ${tokenOut.symbol}`} bold />
             <KeyValueRow label="Slippage tolerance" value={formatPercentFromBps(slippageBps)} />
             <KeyValueRow
@@ -1328,7 +1384,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chip: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 56,
     alignItems: 'center',
     paddingVertical: 10,
     borderRadius: radius.md,

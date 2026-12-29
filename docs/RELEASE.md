@@ -61,7 +61,7 @@ them in shell history or files inside the repo.
 Edit:
 
 - `android/app/build.gradle` → `versionCode` (increment by 1) and `versionName`
-  (e.g. `"1.4.0"`).
+  (e.g. `"1.5.0"`).
 - `src/core/config.ts` → `APP_VERSION` (displayed in Settings → About).
 - `package.json` → `version`.
 - `README.md` / `docs/SECURITY_MODEL.md` version mentions if needed.
@@ -70,7 +70,7 @@ Commit:
 
 ```bash
 git add -A
-git commit -m "Release v1.4.0"
+git commit -m "Release v1.5.0"
 ```
 
 ## 2. Local verification
@@ -131,14 +131,14 @@ Then either:
 **A. Tag push (recommended)**
 
 ```bash
-git tag -a v1.4.0 -m "SHADOWLYNX WALLET v1.4.0"
-git push origin v1.4.0
+git tag -a v1.5.0 -m "SHADOWLYNX WALLET v1.5.0"
+git push origin v1.5.0
 ```
 
 **B. Manual run**
 
 GitHub → Actions → **Android Release APK** → *Run workflow* → branch `main`,
-tag `v1.4.0`. The tag must already exist on the selected commit (use
+tag `v1.5.0`. The tag must already exist on the selected commit (use
 `--verify-tag` is applied to `gh release create`; for manual dispatch ensure the
 tag was pushed first).
 
@@ -166,7 +166,7 @@ The workflow `.github/workflows/android-release.yml`:
 ## 5. Verify the published release
 
 ```bash
-TAG=v1.4.0
+TAG=v1.5.0
 curl -L -o SHADOWLYNX-WALLET.apk \
   "https://github.com/OWNER/REPO/releases/download/$TAG/SHADOWLYNX-WALLET.apk"
 curl -L -o SHADOWLYNX-WALLET.apk.sha256 \

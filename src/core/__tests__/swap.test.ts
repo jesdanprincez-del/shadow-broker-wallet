@@ -6,6 +6,8 @@ import {
   SwapUnavailableError,
   buildApprovalRequest,
   buildSwapRequest,
+  enforceReviewedMinOut,
+  estimateSwapGas,
   factoryInterface,
   getSwapQuote,
   isExtremePriceImpact,
@@ -806,6 +808,84 @@ describe('multi-hop swap routes', () => {
     expect(lockedHop.path).toEqual([TKA.address, WBNB, TKB.address]);
   });
 
+  it('falls back to a 3-hop route on one DEX when no direct or 2-hop pool exists', async () => {
+    const { pancake } = buildRoutes();
+    const TKC: Token = {
+      chainId: 56,
+      address: '0x5555555555555555555555555555555555555555',
+      symbol: 'TKC',
+      name: 'Token C',
+      decimals: 18,
+      color: '#fff',
+      curated: false,
+    };
+    const USDT = '0x55d398326f99059fF775485246999027B3197955';
+    const USDC = '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d';
+    const pairA = '0x0000000000000000000000000000000000000031';
+    const pairB = '0x0000000000000000000000000000000000000032';
+    const pairC = '0x0000000000000000000000000000000000000033';
+    const pairs: RpcPair[] = [
+      { dex: pancake, pair: pairA, tokenA: TKA.address, tokenB: USDT, reserveA: 10_000n * E18, reserveB: 10_000n * E18 },
+      { dex: pancake, pair: pairB, tokenA: USDT, tokenB: USDC, reserveA: 5_000n * E18, reserveB: 5_000n * E18 },
+      { dex: pancake, pair: pairC, tokenA: USDC, tokenB: TKC.address, reserveA: 10_000n * E18, reserveB: 10_000n * E18 },
+    ];
+    const key = (router: string, path: string[]) => `${router.toLowerCase()}:${path.map(p => p.toLowerCase()).join(',')}`;
+    const path = [TKA.address.toLowerCase(), USDT.toLowerCase(), USDC.toLowerCase(), TKC.address.toLowerCase()];
+    const amounts: Record<string, bigint[]> = {
+      [key(pancake.router, path)]: [100n * E18, 99n * E18, 98n * E18, 97n * E18],
+    };
+    const rpc = routeRpc(pairs, amounts);
+    const params = {
+      rpc,
+      chain: MAINNET,
+      tokenIn: TKA,
+      tokenOut: TKC,
+      amountIn: 100n * E18,
+      owner: OWNER,
+      slippageBps: 50,
+    };
+
+    const quotes = await getSwapQuotes(params);
+    expect(quotes).toHaveLength(1);
+    const threeHop = quotes[0];
+    expect(threeHop.dexId).toBe('pancakeswap-v2');
+    expect(threeHop.hopCount).toBe(3);
+    expect(threeHop.path.map(a => a.toLowerCase())).toEqual(path);
+    expect(threeHop.pairs).toEqual([pairA, pairB, pairC]);
+    expect(threeHop.routeSymbols).toEqual(['TKA', 'USDT', 'USDC', 'TKC']);
+    expect(threeHop.amountOut).toBe(97n * E18);
+    expect(threeHop.minOut).toBe((97n * E18 * 9950n) / 10000n);
+    expect(threeHop.hopPriceImpactsBps).toEqual([99, 194, 97]);
+    const expectedCombined = Math.round(
+      (1 - (1 - 99 / 10000) * (1 - 194 / 10000) * (1 - 97 / 10000)) * 10000,
+    );
+    expect(threeHop.priceImpactBps).toBe(expectedCombined);
+
+    const locked = await getSwapQuoteForDex({ ...params, routePath: threeHop.path }, 'pancakeswap-v2');
+    expect(locked.hopCount).toBe(3);
+    expect(locked.amountOut).toBe(97n * E18);
+    expect(locked.routeSymbols).toEqual(['TKA', 'USDT', 'USDC', 'TKC']);
+
+    const swap = buildSwapRequest(MAINNET, threeHop, OWNER, 1_800_000_000);
+    const parsed = routerInterface.parseTransaction({ data: swap.data });
+    expect(parsed?.name).toBe('swapExactTokensForTokens');
+    expect((parsed?.args[2] as string[]).map(a => a.toLowerCase())).toEqual(path);
+    expect((parsed?.args[2] as string[]).length).toBe(4);
+
+    await expect(
+      getSwapQuoteForDex(
+        { ...params, routePath: [TKA.address, '0x9999999999999999999999999999999999999999', USDC, TKC.address] },
+        'pancakeswap-v2',
+      ),
+    ).rejects.toThrow(/unsupported hub token/i);
+    await expect(
+      getSwapQuoteForDex(
+        { ...params, routePath: [TKA.address, USDT, USDT, TKC.address] },
+        'pancakeswap-v2',
+      ),
+    ).rejects.toThrow(/Unsupported swap route/);
+  });
+
   it('encodes 2-hop swap calldata with the full router path', async () => {
     const { pairs, amounts } = buildRoutes();
     const rpc = routeRpc(pairs, amounts);
@@ -829,5 +909,133 @@ describe('multi-hop swap routes', () => {
     const approval = buildApprovalRequest(MAINNET, TKA, quote.amountIn, quote.router);
     const parsedApproval = erc20Interface.parseTransaction({ data: approval.data });
     expect(parsedApproval?.args[0]).toBe(quote.router);
+  });
+});
+
+
+describe('swap execution hardening', () => {
+  const tokenQuote: SwapQuote = {
+    tokenIn: USDT,
+    tokenOut: { ...USDT, symbol: 'TKB', address: '0x0000000000000000000000000000000000000001' },
+    amountIn: 10n ** 18n,
+    amountOut: 5n * 10n ** 18n,
+    minOut: 497n * 10n ** 16n,
+    priceImpactBps: 20,
+    reserveIn: 100n * 10n ** 18n,
+    path: [USDT.address.toLowerCase(), '0x0000000000000000000000000000000000000001'],
+    pairs: [PAIR],
+    pairAddress: PAIR,
+    routeSymbols: ['USDT', 'TKB'],
+    hopCount: 1,
+    hopPriceImpactsBps: [20],
+    needsApproval: false,
+    allowance: 0n,
+    slippageBps: 50,
+    protocolFeeBps: 25,
+    quotedAt: 1_700_000_000_000,
+    router: MAINNET.pancake.router,
+    dexId: 'pancakeswap-v2',
+    dexName: 'PancakeSwap V2',
+  };
+  const deadline = 1_800_000_000;
+
+  it('builds fee-on-transfer router calls for all three swap directions', () => {
+    const nativeIn = { ...tokenQuote, tokenIn: NATIVE, tokenOut: USDT };
+    const parsedNative = routerInterface.parseTransaction({
+      data: buildSwapRequest(MAINNET, nativeIn, OWNER, deadline, { feeOnTransfer: true }).data,
+    });
+    expect(parsedNative?.name).toBe('swapExactETHForTokensSupportingFeeOnTransferTokens');
+    expect(parsedNative?.args[0]).toBe(nativeIn.minOut);
+    expect(parsedNative?.args[2]).toBe(OWNER);
+
+    const nativeOut = { ...tokenQuote, tokenIn: USDT, tokenOut: NATIVE };
+    const parsedOut = routerInterface.parseTransaction({
+      data: buildSwapRequest(MAINNET, nativeOut, OWNER, deadline, { feeOnTransfer: true }).data,
+    });
+    expect(parsedOut?.name).toBe('swapExactTokensForETHSupportingFeeOnTransferTokens');
+    expect(parsedOut?.args[0]).toBe(nativeOut.amountIn);
+    expect(parsedOut?.args[1]).toBe(nativeOut.minOut);
+
+    const parsedToken = routerInterface.parseTransaction({
+      data: buildSwapRequest(MAINNET, tokenQuote, OWNER, deadline, { feeOnTransfer: true }).data,
+    });
+    expect(parsedToken?.name).toBe('swapExactTokensForTokensSupportingFeeOnTransferTokens');
+    expect(parsedToken?.args[0]).toBe(tokenQuote.amountIn);
+    expect(parsedToken?.args[1]).toBe(tokenQuote.minOut);
+    expect((parsedToken?.args[2] as string[]).map(a => a.toLowerCase())).toEqual(tokenQuote.path);
+    expect(parsedToken?.args[3]).toBe(OWNER);
+    expect(parsedToken?.args[4]).toBe(BigInt(deadline));
+
+    expect(buildSwapRequest(MAINNET, tokenQuote, OWNER, deadline).data).toBe(
+      routerInterface.encodeFunctionData('swapExactTokensForTokens', [
+        tokenQuote.amountIn,
+        tokenQuote.minOut,
+        tokenQuote.path,
+        OWNER,
+        BigInt(deadline),
+      ]),
+    );
+  });
+
+  it('falls back to fee-on-transfer calldata when the standard swap simulation reverts', async () => {
+    const estimates: string[] = [];
+    const rpc = {
+      async call(method: string, params: any[]) {
+        if (method !== 'eth_estimateGas') {
+          throw new Error(`unexpected method ${method}`);
+        }
+        const data = String(params[0].data);
+        estimates.push(data);
+        const parsed = routerInterface.parseTransaction({ data });
+        if (parsed?.name === 'swapExactTokensForTokens') {
+          throw new Error('execution reverted: TransferHelper: TRANSFER_FROM_FAILED');
+        }
+        return '0x' + (200_000).toString(16);
+      },
+    } as unknown as RpcClient;
+
+    const est = await estimateSwapGas(rpc, MAINNET, tokenQuote, OWNER, { deadlineSeconds: deadline });
+    expect(estimates).toHaveLength(2);
+    expect(routerInterface.parseTransaction({ data: estimates[0] })?.name).toBe('swapExactTokensForTokens');
+    const used = routerInterface.parseTransaction({ data: est.request.data });
+    expect(used?.name).toBe('swapExactTokensForTokensSupportingFeeOnTransferTokens');
+    expect(used?.args[0]).toBe(tokenQuote.amountIn);
+    expect(used?.args[1]).toBe(tokenQuote.minOut);
+    expect(est.feeOnTransfer).toBe(true);
+    expect(est.deadline).toBe(deadline);
+    // 200,000 + 25% SWAP_GAS_BUFFER_BPS
+    expect(est.gas).toBe((200_000n * 12_500n + 9_999n) / 10_000n);
+  });
+
+  it('uses the standard method without a fallback when the caller disables it, and honours forced FOT mode', async () => {
+    const seen: string[] = [];
+    const rpc = {
+      async call(_method: string, params: any[]) {
+        const data = String(params[0].data);
+        seen.push(routerInterface.parseTransaction({ data })?.name ?? '');
+        return '0x' + (150_000).toString(16);
+      },
+    } as unknown as RpcClient;
+
+    const standard = await estimateSwapGas(rpc, MAINNET, tokenQuote, OWNER, {
+      allowFeeOnTransferFallback: false,
+    });
+    expect(standard.feeOnTransfer).toBe(false);
+    expect(seen.pop()).toBe('swapExactTokensForTokens');
+
+    const forced = await estimateSwapGas(rpc, MAINNET, tokenQuote, OWNER, { forceFeeOnTransfer: true });
+    expect(forced.feeOnTransfer).toBe(true);
+    expect(seen.pop()).toBe('swapExactTokensForTokensSupportingFeeOnTransferTokens');
+  });
+
+  it('rejects execution quotes below the minimum output the user reviewed', () => {
+    const fresh = { ...tokenQuote, amountOut: 1000n, minOut: 990n };
+    expect(() => enforceReviewedMinOut({ ...tokenQuote, amountOut: 900n, minOut: 891n }, 995n)).toThrow(/less than the minimum output you reviewed/);
+    // Fresh output above the reviewed floor but with a lower minOut is tightened to the reviewed floor.
+    const tightened = enforceReviewedMinOut({ ...tokenQuote, amountOut: 5000n, minOut: 4960n }, 4975n);
+    expect(tightened.minOut).toBe(4975n);
+    const above = enforceReviewedMinOut({ ...tokenQuote, minOut: 5000n }, 4975n);
+    expect(above.minOut).toBe(5000n);
+    expect(enforceReviewedMinOut(fresh, 0n).minOut).toBe(990n);
   });
 });

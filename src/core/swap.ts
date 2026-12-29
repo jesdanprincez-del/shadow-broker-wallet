@@ -2,7 +2,8 @@ import { Interface } from 'ethers';
 import type { ChainConfig } from './chains';
 import type { RpcClient } from './rpc';
 import type { Token } from './tokens';
-import { erc20Interface } from './evm';
+import { SWAP_GAS_BUFFER_BPS } from './config';
+import { erc20Interface, estimateGas, withGasBuffer } from './evm';
 import { minOutAfterSlippage, priceImpactBps } from './precision';
 import { dexById, dexesForChain, pancakeDex, type DexConfig } from './dexes';
 
@@ -20,6 +21,9 @@ export const routerInterface = new Interface([
   'function swapExactETHForTokens(uint256 amountOutMin, address[] path, address to, uint256 deadline) payable returns (uint256[] amounts)',
   'function swapExactTokensForETH(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)',
   'function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)',
+  'function swapExactETHForTokensSupportingFeeOnTransferTokens(uint256 amountOutMin, address[] path, address to, uint256 deadline) payable',
+  'function swapExactTokensForETHSupportingFeeOnTransferTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)',
+  'function swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)',
 ]);
 
 export const factoryInterface = new Interface([
@@ -92,12 +96,15 @@ export interface SwapHub {
 const MAINNET_ROUTE_HUBS: SwapHub[] = [
   { address: '0x55d398326f99059fF775485246999027B3197955', symbol: 'USDT' },
   { address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', symbol: 'USDC' },
+  { address: '0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56', symbol: 'BUSD' },
+  { address: '0xc5f0f7b66764F6ec8C8Dff7BA683102295E16409', symbol: 'FDUSD' },
 ];
 
 /**
- * Intermediate tokens considered when looking for 2-hop routes. WBNB (the
- * wrapped native coin) is always included; mainnet also considers the deepest
- * stablecoins. Extra pools are only used if they exist on the verified factory.
+ * Intermediate tokens considered when looking for 2-hop and 3-hop routes.
+ * WBNB (the wrapped native coin) is always included; mainnet also considers
+ * the deepest stablecoins. Extra pools are only used if they exist on the
+ * verified factory and every intermediate token must come from this list.
  */
 export function swapHubsForChain(chain: ChainConfig): SwapHub[] {
   const wbnb = { address: chain.pancake.wbnb, symbol: 'WBNB' };
@@ -112,7 +119,7 @@ export interface SwapQuoteParams {
   amountIn: bigint;
   owner: string;
   slippageBps: number;
-  /** Lock a previously reviewed route path (2-token direct or 3-token 2-hop). */
+  /** Lock a previously reviewed route path (direct, 2-hop or 3-hop fallback). */
   routePath?: string[];
 }
 
@@ -355,53 +362,72 @@ async function fetchRoutePairs(
   return pairs;
 }
 
-/** Quote a 3-token, 2-hop route on one verified DEX. */
-async function quoteTwoHopOnDex(
+interface RouteCandidate {
+  path: string[];
+  pairs: string[];
+  routeSymbols: string[];
+}
+
+/**
+ * Quote one or more pre-discovered routes on a single verified DEX in one
+ * batched RPC round. Used for multi-hop discovery so each hop's impact is
+ * computed from its own reserves while only one allowance lookup is needed.
+ */
+async function quoteCandidatesOnDex(
   params: SwapQuoteParams,
   dex: DexConfig,
-  path: string[],
-  routeSymbols: string[],
-  prefetchedPairs?: string[],
-): Promise<SwapQuote> {
+  candidates: RouteCandidate[],
+): Promise<SwapQuote[]> {
   const { rpc, chain, tokenIn, tokenOut, amountIn, owner, slippageBps } = params;
   validateSwapInputs(params);
-  if (path.length !== 3) {
-    throw new SwapUnavailableError('Unsupported swap route.');
+  if (!candidates.length) {
+    return [];
   }
   await verifyDexRouter(rpc, chain, dex);
-  const pairs = prefetchedPairs ?? (await fetchRoutePairs(rpc, chain, dex, path));
-  if (pairs.length !== 2) {
-    throw new SwapUnavailableError(`Incomplete ${dex.name} route.`);
+
+  const uniquePairs: string[] = [];
+  const seenPairs = new Set<string>();
+  for (const candidate of candidates) {
+    if (candidate.path.length < 2 || candidate.path.length > 4) {
+      throw new SwapUnavailableError('Unsupported swap route.');
+    }
+    if (candidate.pairs.length !== candidate.path.length - 1) {
+      throw new SwapUnavailableError(`Incomplete ${dex.name} route.`);
+    }
+    for (const pair of candidate.pairs) {
+      const lower = pair.toLowerCase();
+      if (!seenPairs.has(lower)) {
+        seenPairs.add(lower);
+        uniquePairs.push(pair);
+      }
+    }
   }
 
-  const calls = [
-    {
+  const calls = [];
+  for (const candidate of candidates) {
+    calls.push({
       method: 'eth_call',
       params: [
         {
           to: dex.router,
-          data: routerInterface.encodeFunctionData('getAmountsOut', [amountIn, path]),
+          data: routerInterface.encodeFunctionData('getAmountsOut', [amountIn, candidate.path]),
         },
         'latest',
       ],
-    },
-    {
-      method: 'eth_call',
-      params: [{ to: pairs[0], data: pairInterface.encodeFunctionData('getReserves') }, 'latest'],
-    },
-    {
-      method: 'eth_call',
-      params: [{ to: pairs[0], data: pairInterface.encodeFunctionData('token0') }, 'latest'],
-    },
-    {
-      method: 'eth_call',
-      params: [{ to: pairs[1], data: pairInterface.encodeFunctionData('getReserves') }, 'latest'],
-    },
-    {
-      method: 'eth_call',
-      params: [{ to: pairs[1], data: pairInterface.encodeFunctionData('token0') }, 'latest'],
-    },
-  ];
+    });
+  }
+  for (const pair of uniquePairs) {
+    calls.push(
+      {
+        method: 'eth_call',
+        params: [{ to: pair, data: pairInterface.encodeFunctionData('getReserves') }, 'latest'],
+      },
+      {
+        method: 'eth_call',
+        params: [{ to: pair, data: pairInterface.encodeFunctionData('token0') }, 'latest'],
+      },
+    );
+  }
   if (!tokenIn.native) {
     calls.push({
       method: 'eth_call',
@@ -415,90 +441,117 @@ async function quoteTwoHopOnDex(
     });
   }
   const results = await rpc.batch(calls);
-  for (let i = 0; i < 5; i++) {
-    if (results[i]?.error) {
-      throw new SwapUnavailableError(`Unable to fetch a ${dex.name} route quote right now.`);
-    }
-  }
-
-  let amounts: bigint[];
-  try {
-    const decoded = routerInterface.decodeFunctionResult('getAmountsOut', results[0].result);
-    amounts = (decoded[0] as bigint[]).map(a => BigInt(a));
-  } catch {
-    throw new SwapUnavailableError(`Unexpected quote response from ${dex.name}.`);
-  }
-  if (amounts.length < 3) {
-    throw new SwapUnavailableError(`Unexpected quote response from ${dex.name}.`);
-  }
-  const amountOut = amounts[2];
-  if (amountOut <= 0n) {
-    throw new SwapUnavailableError(`${dex.name} route has no output liquidity for this trade.`);
-  }
-
-  const hopImpacts: number[] = [];
-  const reservesIn: bigint[] = [];
-  for (let hop = 0; hop < 2; hop++) {
-    const reserveResult = results[1 + hop * 2];
-    const token0Result = results[2 + hop * 2];
-    let reserve0: bigint;
-    let reserve1: bigint;
-    let token0: string;
-    try {
-      const reserves = pairInterface.decodeFunctionResult('getReserves', reserveResult.result);
-      reserve0 = BigInt(reserves[0]);
-      reserve1 = BigInt(reserves[1]);
-      [token0] = pairInterface.decodeFunctionResult('token0', token0Result.result);
-    } catch {
-      throw new SwapUnavailableError(`Unexpected pool response from ${dex.name}.`);
-    }
-    const hopPathIn = path[hop];
-    const reserveIn = token0.toLowerCase() === hopPathIn.toLowerCase() ? reserve0 : reserve1;
-    const impact = priceImpactBps(amounts[hop], reserveIn);
-    if (impact == null) {
-      throw new SwapUnavailableError(`${dex.name} route has no liquidity for this trade.`);
-    }
-    reservesIn.push(reserveIn);
-    hopImpacts.push(impact);
-  }
-  const combinedImpact = impactFromHops(hopImpacts);
+  const amountCount = candidates.length;
+  const pairStart = amountCount;
+  const allowanceIndex = pairStart + uniquePairs.length * 2;
 
   let allowance = 0n;
   if (!tokenIn.native) {
-    if (results[5]?.error) {
+    if (results[allowanceIndex]?.error) {
       throw new SwapUnavailableError('Unable to read token allowance right now.');
     }
     try {
-      const [value] = erc20Interface.decodeFunctionResult('allowance', results[5].result);
+      const [value] = erc20Interface.decodeFunctionResult('allowance', results[allowanceIndex].result);
       allowance = BigInt(value);
     } catch {
       throw new SwapUnavailableError('Unexpected allowance response from the token contract.');
     }
   }
 
-  return {
-    tokenIn,
-    tokenOut,
-    amountIn,
-    amountOut,
-    minOut: minOutAfterSlippage(amountOut, slippageBps),
-    priceImpactBps: combinedImpact,
-    reserveIn: reservesIn[0],
-    path: [...path],
-    pairs: [...pairs],
-    pairAddress: pairs[0],
-    routeSymbols,
-    hopCount: 2,
-    hopPriceImpactsBps: hopImpacts,
-    needsApproval: !tokenIn.native && allowance < amountIn,
-    allowance,
-    slippageBps,
-    protocolFeeBps: dex.feeBps,
-    quotedAt: Date.now(),
-    router: dex.router,
-    dexId: dex.id,
-    dexName: dex.name,
-  };
+  const pairInfo = new Map<string, { reserve0: bigint; reserve1: bigint; token0: string }>();
+  for (let i = 0; i < uniquePairs.length; i++) {
+    const reserveResult = results[pairStart + i * 2];
+    const token0Result = results[pairStart + i * 2 + 1];
+    if (reserveResult?.error || token0Result?.error) {
+      continue;
+    }
+    try {
+      const reserves = pairInterface.decodeFunctionResult('getReserves', reserveResult.result);
+      const [token0] = pairInterface.decodeFunctionResult('token0', token0Result.result);
+      if (typeof token0 !== 'string') {
+        continue;
+      }
+      pairInfo.set(uniquePairs[i].toLowerCase(), {
+        reserve0: BigInt(reserves[0]),
+        reserve1: BigInt(reserves[1]),
+        token0: token0.toLowerCase(),
+      });
+    } catch {
+      // Skip candidates that depend on this unreadable pool.
+    }
+  }
+
+  const quotes: SwapQuote[] = [];
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const candidate = candidates[ci];
+    const amountResult = results[ci];
+    if (amountResult?.error) {
+      continue;
+    }
+    let amounts: bigint[];
+    try {
+      const decoded = routerInterface.decodeFunctionResult('getAmountsOut', amountResult.result);
+      amounts = (decoded[0] as bigint[]).map(a => BigInt(a));
+    } catch {
+      continue;
+    }
+    if (amounts.length < candidate.path.length) {
+      continue;
+    }
+    const amountOut = amounts[amounts.length - 1];
+    if (amountOut <= 0n) {
+      continue;
+    }
+
+    const hopImpacts: number[] = [];
+    const reservesIn: bigint[] = [];
+    let valid = true;
+    for (let hop = 0; hop < candidate.path.length - 1; hop++) {
+      const info = pairInfo.get(candidate.pairs[hop].toLowerCase());
+      const hopPathIn = candidate.path[hop].toLowerCase();
+      const hopPathOut = candidate.path[hop + 1].toLowerCase();
+      if (!info || (info.token0 !== hopPathIn && info.token0 !== hopPathOut)) {
+        valid = false;
+        break;
+      }
+      const reserveIn = info.token0 === hopPathIn ? info.reserve0 : info.reserve1;
+      const impact = priceImpactBps(amounts[hop], reserveIn);
+      if (impact == null) {
+        valid = false;
+        break;
+      }
+      reservesIn.push(reserveIn);
+      hopImpacts.push(impact);
+    }
+    if (!valid) {
+      continue;
+    }
+
+    quotes.push({
+      tokenIn,
+      tokenOut,
+      amountIn,
+      amountOut,
+      minOut: minOutAfterSlippage(amountOut, slippageBps),
+      priceImpactBps: impactFromHops(hopImpacts),
+      reserveIn: reservesIn[0],
+      path: [...candidate.path],
+      pairs: [...candidate.pairs],
+      pairAddress: candidate.pairs[0],
+      routeSymbols: [...candidate.routeSymbols],
+      hopCount: candidate.path.length - 1,
+      hopPriceImpactsBps: hopImpacts,
+      needsApproval: !tokenIn.native && allowance < amountIn,
+      allowance,
+      slippageBps,
+      protocolFeeBps: dex.feeBps,
+      quotedAt: Date.now(),
+      router: dex.router,
+      dexId: dex.id,
+      dexName: dex.name,
+    });
+  }
+  return quotes;
 }
 
 /** Discover and quote 2-hop routes (`in → hub → out`) on one verified DEX. */
@@ -546,7 +599,7 @@ async function quoteHopsOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<
     );
   }
   const pairResults = await rpc.batch(calls);
-  const candidates: Array<{ hub: SwapHub; path: string[]; pairs: string[] }> = [];
+  const candidates: RouteCandidate[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < hubs.length; i++) {
     const first = pairResults[i * 2];
@@ -565,26 +618,117 @@ async function quoteHopsOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<
       continue;
     }
     seen.add(key);
-    candidates.push({ hub: hubs[i], path, pairs: [pairA, pairB] });
+    candidates.push({
+      path,
+      pairs: [pairA, pairB],
+      routeSymbols: [tokenIn.symbol, hubs[i].symbol, tokenOut.symbol],
+    });
   }
   if (!candidates.length) {
     return [];
   }
-  const settled = await Promise.allSettled(
-    candidates.map(candidate =>
-      quoteTwoHopOnDex(
-        params,
-        dex,
-        candidate.path,
-        [tokenIn.symbol, candidate.hub.symbol, tokenOut.symbol],
-        candidate.pairs,
-      ),
-    ),
+  return quoteCandidatesOnDex(params, dex, candidates);
+}
+
+function pairEdgeKey(a: string, b: string): string {
+  return [a.toLowerCase(), b.toLowerCase()].sort().join(':');
+}
+
+/**
+ * Fallback 3-hop discovery (`in → hub A → hub B → out`) across two different
+ * verified route hubs on the same DEX. This unlocks pairs that have no direct
+ * or single-hub pool, while remaining a single-router atomic swap.
+ */
+async function quoteThreeHopOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<SwapQuote[]> {
+  const { rpc, chain, tokenIn, tokenOut } = params;
+  validateSwapInputs(params);
+  const pathIn = wrappedAddress(chain, tokenIn);
+  const pathOut = wrappedAddress(chain, tokenOut);
+  if (pathIn.toLowerCase() === pathOut.toLowerCase()) {
+    return [];
+  }
+  const hubs = swapHubsForChain(chain).filter(
+    hub =>
+      hub.address.toLowerCase() !== pathIn.toLowerCase() &&
+      hub.address.toLowerCase() !== pathOut.toLowerCase(),
   );
-  return settled
-    .filter((r): r is PromiseFulfilledResult<SwapQuote> => r.status === 'fulfilled')
-    .map(r => r.value)
-    .filter(q => q.amountOut > 0n);
+  if (hubs.length < 2) {
+    return [];
+  }
+  await verifyDexRouter(rpc, chain, dex);
+
+  const hubPairs: Array<[SwapHub, SwapHub]> = [];
+  for (const first of hubs) {
+    for (const second of hubs) {
+      if (first.address.toLowerCase() !== second.address.toLowerCase()) {
+        hubPairs.push([first, second]);
+      }
+    }
+  }
+
+  const edges = new Map<string, [string, string]>();
+  const addEdge = (a: string, b: string) => {
+    const key = pairEdgeKey(a, b);
+    if (!edges.has(key)) {
+      edges.set(key, [a, b]);
+    }
+  };
+  for (const [first, second] of hubPairs) {
+    addEdge(pathIn, first.address);
+    addEdge(first.address, second.address);
+    addEdge(second.address, pathOut);
+  }
+  const edgeList = Array.from(edges.entries());
+  if (!edgeList.length) {
+    return [];
+  }
+  const pairResults = await rpc.batch(
+    edgeList.map(([, [a, b]]) => ({
+      method: 'eth_call',
+      params: [
+        { to: dex.factory, data: factoryInterface.encodeFunctionData('getPair', [a, b]) },
+        'latest',
+      ],
+    })),
+  );
+  const edgePairs = new Map<string, string | null>();
+  edgeList.forEach(([key], index) => {
+    const result = pairResults[index];
+    edgePairs.set(key, result?.error ? null : decodePairResult(result?.result));
+  });
+
+  const candidates: RouteCandidate[] = [];
+  const seen = new Set<string>();
+  for (const [first, second] of hubPairs) {
+    const pairA = edgePairs.get(pairEdgeKey(pathIn, first.address));
+    const pairB = edgePairs.get(pairEdgeKey(first.address, second.address));
+    const pairC = edgePairs.get(pairEdgeKey(second.address, pathOut));
+    if (!pairA || !pairB || !pairC) {
+      continue;
+    }
+    if (
+      pairA.toLowerCase() === pairB.toLowerCase() ||
+      pairB.toLowerCase() === pairC.toLowerCase() ||
+      pairA.toLowerCase() === pairC.toLowerCase()
+    ) {
+      continue;
+    }
+    const path = [pathIn, first.address, second.address, pathOut];
+    const key = path.join(':').toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    candidates.push({
+      path,
+      pairs: [pairA, pairB, pairC],
+      routeSymbols: [tokenIn.symbol, first.symbol, second.symbol, tokenOut.symbol],
+    });
+  }
+  if (!candidates.length) {
+    return [];
+  }
+  return quoteCandidatesOnDex(params, dex, candidates);
 }
 
 async function quoteLockedRouteOnDex(
@@ -603,16 +747,39 @@ async function quoteLockedRouteOnDex(
   if (path.length === 2) {
     return quoteDirectOnDex(params, dex);
   }
-  if (path.length !== 3) {
+  if (path.length !== 3 && path.length !== 4) {
     throw new SwapUnavailableError('Unsupported swap route.');
   }
-  const hub = swapHubsForChain(chain).find(h => h.address.toLowerCase() === path[1]);
-  const hubSymbol = hub?.symbol ?? 'HUB';
+  if (new Set(path).size !== path.length) {
+    throw new SwapUnavailableError('Unsupported swap route.');
+  }
+  const hubs = swapHubsForChain(chain);
+  const routeSymbols = [tokenIn.symbol];
+  for (const intermediate of path.slice(1, -1)) {
+    const hub = hubs.find(h => h.address.toLowerCase() === intermediate);
+    if (!hub) {
+      throw new SwapUnavailableError('The selected swap route uses an unsupported hub token.');
+    }
+    routeSymbols.push(hub.symbol);
+  }
+  routeSymbols.push(tokenOut.symbol);
+  await verifyDexRouter(rpc, chain, dex);
   const pairs = await fetchRoutePairs(rpc, chain, dex, path);
-  return quoteTwoHopOnDex(params, dex, path, [tokenIn.symbol, hubSymbol, tokenOut.symbol], pairs);
+  const quotes = await quoteCandidatesOnDex(params, dex, [{ path, pairs, routeSymbols }]);
+  if (!quotes.length) {
+    throw new SwapUnavailableError(`The selected ${dex.name} route could not be quoted right now.`);
+  }
+  return quotes[0];
 }
 
-/** Direct quote plus every 2-hop route on one verified DEX (or one locked route). */
+function isRouterVerificationError(error: unknown): boolean {
+  return (
+    error instanceof SwapUnavailableError &&
+    /verification failed|could not be verified|unexpected response from the .* router/i.test(error.message)
+  );
+}
+
+/** Direct + 2-hop quotes on one verified DEX, with a 3-hop fallback if none exist. */
 async function quoteRoutesOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<SwapQuote[]> {
   if (params.routePath?.length) {
     return [await quoteLockedRouteOnDex(params, dex, params.routePath)];
@@ -632,6 +799,21 @@ async function quoteRoutesOnDex(params: SwapQuoteParams, dex: DexConfig): Promis
     quotes.push(...hopsRes.value);
   }
   if (!quotes.length) {
+    const canTryThreeHop =
+      !directError ||
+      (directError instanceof SwapUnavailableError && !isRouterVerificationError(directError));
+    if (canTryThreeHop) {
+      try {
+        const threeHop = await quoteThreeHopOnDex(params, dex);
+        if (threeHop.length) {
+          return threeHop;
+        }
+      } catch (e) {
+        if (!directError) {
+          throw e;
+        }
+      }
+    }
     if (directError) {
       throw directError;
     }
@@ -655,7 +837,7 @@ export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> 
   return quoteDirectOnDex(params, dex);
 }
 
-/** Quote one specific DEX source (best direct/2-hop route, or a locked route). */
+/** Quote one specific DEX source (best direct/2-hop/3-hop route, or a locked route). */
 export async function getSwapQuoteForDex(params: SwapQuoteParams, dexId: string): Promise<SwapQuote> {
   const dex = dexById(params.chain.chainId, dexId);
   if (!dex) {
@@ -675,11 +857,11 @@ export async function getSwapQuoteForDex(params: SwapQuoteParams, dexId: string)
 }
 
 /**
- * Compare direct and 2-hop routes across every verified DEX source available on
- * the selected chain. Returns all successful quotes sorted by highest output.
- * Sources that fail verification or have no pool are skipped. Any non-zero
- * liquidity is considered (price-impact guards still run in the UI/execution
- * layer). Throws if no source can quote the pair.
+ * Compare direct, 2-hop and 3-hop fallback routes across every verified DEX
+ * source available on the selected chain. Returns all successful quotes sorted
+ * by highest output. Sources that fail verification or have no pool are
+ * skipped. Any non-zero liquidity is considered (price-impact guards still run
+ * in the UI/execution layer). Throws if no source can quote the pair.
  */
 export async function getSwapQuotes(params: SwapQuoteParams): Promise<SwapQuote[]> {
   validateSwapInputs(params);
@@ -700,7 +882,7 @@ export async function getSwapQuotes(params: SwapQuoteParams): Promise<SwapQuote[
     );
     if (liquidityMissing && rejected.length === sources.length) {
       throw new SwapUnavailableError(
-        `No verified DEX pool exists for this pair on ${params.chain.shortName}.`,
+        `No verified DEX route exists for this pair on ${params.chain.shortName}.`,
       );
     }
     throw rejected[0]?.reason ?? new SwapUnavailableError('No verified DEX pool can quote this pair right now.');
@@ -747,43 +929,133 @@ export function buildApprovalRequest(
   };
 }
 
+export interface BuildSwapRequestOptions {
+  /**
+   * Use the router's `*SupportingFeeOnTransferTokens` method, which measures
+   * actual balance changes and enforces `minOut` on the recipient balance. This
+   * is required for tokens that take a transfer tax but still works for
+   * standard BEP-20 tokens where the router implements it.
+   */
+  feeOnTransfer?: boolean;
+}
+
 export function buildSwapRequest(
   chain: ChainConfig,
   quote: SwapQuote,
   recipient: string,
   deadlineSeconds: number,
+  opts: BuildSwapRequestOptions = {},
 ): SwapRequest {
   const deadline = BigInt(Math.floor(deadlineSeconds));
   const { path, minOut, amountIn, tokenIn, tokenOut } = quote;
+  const feeOnTransfer = opts.feeOnTransfer === true;
   let data: string;
   let value = 0n;
 
   if (tokenIn.native) {
-    data = routerInterface.encodeFunctionData('swapExactETHForTokens', [
-      minOut,
-      path,
-      recipient,
-      deadline,
-    ]);
+    data = routerInterface.encodeFunctionData(
+      feeOnTransfer
+        ? 'swapExactETHForTokensSupportingFeeOnTransferTokens'
+        : 'swapExactETHForTokens',
+      [minOut, path, recipient, deadline],
+    );
     value = amountIn;
   } else if (tokenOut.native) {
-    data = routerInterface.encodeFunctionData('swapExactTokensForETH', [
-      amountIn,
-      minOut,
-      path,
-      recipient,
-      deadline,
-    ]);
+    data = routerInterface.encodeFunctionData(
+      feeOnTransfer
+        ? 'swapExactTokensForETHSupportingFeeOnTransferTokens'
+        : 'swapExactTokensForETH',
+      [amountIn, minOut, path, recipient, deadline],
+    );
   } else {
-    data = routerInterface.encodeFunctionData('swapExactTokensForTokens', [
-      amountIn,
-      minOut,
-      path,
-      recipient,
-      deadline,
-    ]);
+    data = routerInterface.encodeFunctionData(
+      feeOnTransfer
+        ? 'swapExactTokensForTokensSupportingFeeOnTransferTokens'
+        : 'swapExactTokensForTokens',
+      [amountIn, minOut, path, recipient, deadline],
+    );
   }
   return { to: quote.router, data, value };
+}
+
+export interface SwapGasEstimate {
+  request: SwapRequest;
+  gas: bigint;
+  feeOnTransfer: boolean;
+  deadline: number;
+}
+
+export interface EstimateSwapGasOptions {
+  /** Force the fee-on-transfer-compatible method instead of trying standard first. */
+  forceFeeOnTransfer?: boolean;
+  /** Defaults to true: if standard estimation reverts, try the FOT-compatible method. */
+  allowFeeOnTransferFallback?: boolean;
+  deadlineSeconds?: number;
+}
+
+/**
+ * Estimate the swap transaction with an automatic fee-on-transfer fallback.
+ * Standard V2 swaps revert on taxed tokens because `getAmountsOut` cannot see
+ * the transfer fee; the router's balance-checking method can still succeed
+ * when the user's slippage covers the tax. The returned request is the exact
+ * calldata that was estimated, so execution signs what passed the simulation.
+ */
+export async function estimateSwapGas(
+  rpc: RpcClient,
+  chain: ChainConfig,
+  quote: SwapQuote,
+  owner: string,
+  opts: EstimateSwapGasOptions = {},
+): Promise<SwapGasEstimate> {
+  const forceFeeOnTransfer = opts.forceFeeOnTransfer === true;
+  const allowFallback = opts.allowFeeOnTransferFallback !== false;
+  const deadline = opts.deadlineSeconds ?? swapDeadline();
+  const variants: boolean[] = forceFeeOnTransfer
+    ? [true]
+    : allowFallback
+      ? [false, true]
+      : [false];
+  let lastError: unknown = null;
+  for (const feeOnTransfer of variants) {
+    const request = buildSwapRequest(chain, quote, owner, deadline, { feeOnTransfer });
+    try {
+      const estimate = await estimateGas(rpc, {
+        from: owner,
+        to: request.to,
+        data: request.data,
+        value: request.value,
+      });
+      return {
+        request,
+        gas: withGasBuffer(estimate, SWAP_GAS_BUFFER_BPS),
+        feeOnTransfer,
+        deadline,
+      };
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError ?? new SwapUnavailableError('Unable to estimate the swap transaction.');
+}
+
+/**
+ * Guard against executing a refreshed quote that fell below the minimum the
+ * user reviewed. If the fresh output is still above that floor, the on-chain
+ * `minOut` is tightened to never be lower than the reviewed minimum.
+ */
+export function enforceReviewedMinOut(fresh: SwapQuote, reviewedMinOut: bigint): SwapQuote {
+  if (reviewedMinOut <= 0n) {
+    return fresh;
+  }
+  if (fresh.amountOut < reviewedMinOut) {
+    throw new SwapUnavailableError(
+      'The live route now quotes less than the minimum output you reviewed. The swap was not signed or sent; refresh the quote and review again.',
+    );
+  }
+  if (fresh.minOut >= reviewedMinOut) {
+    return fresh;
+  }
+  return { ...fresh, minOut: reviewedMinOut };
 }
 
 export function swapDeadline(nowMs: number = Date.now(), minutes = 20): number {

@@ -33,6 +33,48 @@ export function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+function mapRevertReason(reason: string): string {
+  const trimmed = reason.trim();
+  const upper = trimmed.toUpperCase();
+  if (/INSUFFICIENT_OUTPUT_AMOUNT|INSUFFICIENT_OUTPUT/.test(upper)) {
+    return 'Price moved beyond your slippage tolerance. Refresh the quote, raise slippage slightly, or retry.';
+  }
+  if (/\bEXPIRED\b/.test(upper)) {
+    return 'The swap deadline expired before confirmation. Refresh the quote and try again.';
+  }
+  if (/INSUFFICIENT_LIQUIDITY/.test(upper)) {
+    return 'Pool liquidity is insufficient for this trade. Try a smaller amount.';
+  }
+  if (/INSUFFICIENT_AMOUNT/.test(upper)) {
+    return 'The trade amount is too small for this pool. Try a larger amount.';
+  }
+  if (/INSUFFICIENT_ALLOWANCE|ALLOWANCE/.test(upper) && /INSUFFICIENT|LOW|EXCEED/.test(upper)) {
+    return 'Token allowance is too low. Approve the token again and retry.';
+  }
+  if (/TRANSFER_FROM_FAILED/.test(upper)) {
+    return 'Token transfer failed. Check your balance and allowance, then retry.';
+  }
+  if (/TRANSFER_FAILED/.test(upper)) {
+    return 'Token transfer failed. This token may charge a transfer fee; enable fee-on-transfer mode and raise slippage.';
+  }
+  if (/TRANSFER AMOUNT EXCEEDS BALANCE/.test(upper)) {
+    return 'Token balance is insufficient for this swap.';
+  }
+  if (/^(?:[A-Z0-9_]+:\s*)?K$/.test(upper)) {
+    return 'The pool rejected the trade (K check). A transfer fee or a price move beyond slippage may have caused it; try fee-on-transfer mode or higher slippage.';
+  }
+  return trimmed;
+}
+
+function presentRevertReason(reason: string): string {
+  const trimmed = reason.trim();
+  if (!trimmed) {
+    return 'Transaction reverted by the contract';
+  }
+  const mapped = mapRevertReason(trimmed);
+  return mapped === trimmed ? `Reverted: ${trimmed}` : mapped;
+}
+
 /** Decode a revert / RPC error into a short, user-presentable message. */
 export function describeTxError(e: unknown): string {
   const err = e as any;
@@ -45,7 +87,7 @@ export function describeTxError(e: unknown): string {
       try {
         const parsed = errorInterface.parseError(data);
         if (parsed?.name === 'Error') {
-          return `Reverted: ${parsed.args[0]}`;
+          return presentRevertReason(String(parsed.args[0]));
         }
         if (parsed?.name === 'Panic') {
           return `Reverted (Panic 0x${BigInt(parsed.args[0]).toString(16)})`;
@@ -57,11 +99,14 @@ export function describeTxError(e: unknown): string {
     const message = String(err.message || '');
     const reasonMatch = message.match(/execution reverted:?\s*(.*)$/i);
     if (reasonMatch) {
-      const reason = reasonMatch[1]?.trim();
-      return reason ? `Reverted: ${reason}` : 'Transaction reverted by the contract';
+      return presentRevertReason(reasonMatch[1] ?? '');
     }
   }
   const message = String(err.message || err);
+  const mappedMessage = mapRevertReason(message);
+  if (mappedMessage !== message) {
+    return mappedMessage;
+  }
   const lower = message.toLowerCase();
   if (lower.includes('insufficient funds')) {
     return 'Insufficient BNB to cover the amount plus the network fee';
@@ -255,6 +300,42 @@ export async function fetchAllowance(
     'latest',
   ]);
   return hexToBigInt(hex);
+}
+
+/**
+ * Poll the ERC-20 allowance after an approval receipt. Public RPC nodes can be
+ * a block behind, so a brief wait avoids failing a swap merely because the new
+ * allowance is not visible on the first read.
+ */
+export async function waitForAllowance(
+  rpc: RpcClient,
+  tokenAddress: string,
+  owner: string,
+  spender: string,
+  required: bigint,
+  opts: { timeoutMs?: number; pollMs?: number } = {},
+): Promise<boolean> {
+  if (required <= 0n) {
+    return true;
+  }
+  const timeoutMs = opts.timeoutMs ?? 15000;
+  const pollMs = opts.pollMs ?? 1500;
+  const started = Date.now();
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    try {
+      const allowance = await fetchAllowance(rpc, tokenAddress, owner, spender);
+      if (allowance >= required) {
+        return true;
+      }
+    } catch {
+      // transient RPC error: keep polling until timeout
+    }
+    if (Date.now() - started >= timeoutMs) {
+      return false;
+    }
+    await sleep(pollMs);
+  }
 }
 
 export async function fetchGasPrice(rpc: RpcClient): Promise<bigint> {

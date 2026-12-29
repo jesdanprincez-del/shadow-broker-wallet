@@ -3,11 +3,11 @@
 A self-custody Android wallet for **BNB Smart Chain** (mainnet chain 56 and testnet chain 97), built with React Native + TypeScript.
 Keys are generated or imported on the device, encrypted at rest, and every transaction is signed locally. The app talks only to public, keyless endpoints (RPC, price feeds and optional coin-logo registries) and has no backend, no accounts and no telemetry.
 
-> **Status: v1.4.0 — not independently audited.**
+> **Status: v1.5.0 — not independently audited.**
 > This wallet has been built and tested with automated unit tests and a local release build, but it has **not** undergone an independent security audit, nor has every flow been exercised on a physical Android device (see [Device testing checklist](#device-testing-checklist)).
 > **Start on testnet (chain 97) with small amounts.** Never use it as the only copy of a meaningful recovery phrase or private key. Imported private-key accounts are not backed up by a recovery phrase.
 >
-> **Upgrading from v1.0.0 / v1.1.0 / v1.2.0:** install over the existing app. The Android package (`com.shadowbroker.wallet`), vault storage keys, encryption AAD and Keystore service names are intentionally unchanged so existing vaults decrypt and migrate automatically to the v2 account schema. Upgrades keep accounts, labels, theme choices, custom tokens and settings; new settings default to on.
+> **Upgrading from v1.0.0–v1.4.0:** install over the existing app. The Android package (`com.shadowbroker.wallet`), vault storage keys, encryption AAD and Keystore service names are intentionally unchanged so existing vaults decrypt and migrate automatically to the v2 account schema. Upgrades keep accounts, labels, theme choices, custom tokens and settings; new settings default to on.
 
 ---
 
@@ -47,7 +47,7 @@ Keys are generated or imported on the device, encrypted at rest, and every trans
 | Coin logos | Real coin logos are merged by **exact contract address** from five public token registries (PancakeSwap, Trust Wallet, CoinGecko, ApeSwap, SushiSwap) with per-source timeout/retry, strict https URL validation, an automatic-logo host allowlist and stale-cache fallback. Symbols are never used to match logos. A local monogram badge is shown when a logo is missing, fails to load or is disabled. The **Load real coin logos** switch in Settings turns all automatic remote logo loading off. Each token can also have a **private custom logo URL** (https only) stored only on this device in token details — never uploaded; it takes priority over automatic logos and loads directly from the host you choose. |
 | Send | Address validation with EIP-55 checksum, QR scan (plain address, EIP-681 `ethereum:` URI, `address=` query), amount entry with exact integer base-unit parsing, gas estimate, explicit confirmation sheet, pending/success/failure tracking. |
 | Receive | Address QR, copy, share, EIP-681 URI. |
-| Swap | **Multi-DEX direct and 2-hop routes** on mainnet: PancakeSwap V2 (0.25 %), BiSwap V2 (0.10 %), ApeSwap V2 (0.20 %), SushiSwap BSC V2 (0.30 %), PancakeSwap V1 (0.25 %), BabySwap (0.25 %), BabyDogeSwap (0.25 %) and Uniswap V2 BSC (0.30 %); testnet uses PancakeSwap V2 testnet. Direct pairs and 2-hop routes through WBNB (plus USDT and USDC on mainnet) are quoted on each verified V2 router, and the highest output wins. Every router's `factory()` and `WETH()` are verified on-chain before it can quote or be approved. A source (and exact route path) can be selected manually and is locked through approval, refresh and execution. Any non-zero pool reserves are considered; per-hop and combined price impact, slippage tolerance, minimum received, exact-amount ERC-20 approval (never unlimited) and gas + fee preview still apply. Shows "Swap unavailable" with the reason instead of simulating success. |
+| Swap | **Multi-DEX direct, 2-hop and 3-hop fallback routes** on mainnet: PancakeSwap V2 (0.25 %), BiSwap V2 (0.10 %), ApeSwap V2 (0.20 %), SushiSwap BSC V2 (0.30 %), PancakeSwap V1 (0.25 %), BabySwap (0.25 %), BabyDogeSwap (0.25 %) and Uniswap V2 BSC (0.30 %); testnet uses PancakeSwap V2 testnet. Direct pairs and 2-hop routes through WBNB (plus USDT, USDC, BUSD and FDUSD on mainnet) are quoted on each verified V2 router, and the highest output wins. If no direct or 2-hop route exists, a 3-hop fallback through two distinct hubs on the same verified DEX is discovered and quoted. Every router's `factory()` and `WETH()` are verified on-chain before it can quote or be approved. A source (and exact route path) can be selected manually and is locked through approval, refresh and execution. Execution adds **fee-on-transfer compatibility** (an explicit toggle plus automatic fallback to `*SupportingFeeOnTransferTokens` when the standard simulation reverts), a **reviewed-minimum guard** that refuses to sign if the live output falls below the minimum you reviewed, **allowance polling** after approval on lagging RPCs, fresh balance checks, exact-amount ERC-20 approval (never unlimited), and clear revert diagnostics. Any non-zero pool reserves are considered; per-hop and combined price impact, slippage tolerance (0.1 % / 0.5 % / 1 % / 3 % presets or custom), minimum received and gas + fee preview still apply. Shows "Swap unavailable" with the reason instead of simulating success. |
 | Activity | Local, on-device activity journal of transactions sent from this app. Status (`pending` / `confirmed` / `failed`) is fetched from real receipts. Entries open in the explorer. |
 | On-chain price fallback | When no DefiLlama market price exists for a token, the wallet searches a pool-reserve graph across all verified DEX factories: direct pools against WBNB, USDT, USDC, FDUSD and BUSD anchors, plus multi-hop routes through bridge tokens (CAKE, BTCB, ETH) and other priced tokens. The deepest valid route is used — **with no minimum-liquidity cutoff**, so even a 1-wei pool yields a price and arbitrarily tiny prices keep significant digits (scientific notation below `1e-8`) instead of rounding to zero. Each derived price is labelled `ON-CHAIN POOL PRICE`, shows its DEX, pool, route, terminal anchor and reserves on token details, and pools under $1,000 are marked `LOW LIQUIDITY` and excluded from the portfolio total. Controlled by **On-chain pool prices** in Settings. |
 | Incoming asset detection | Native BNB increases are detected between balance polls; recent BEP-20 `Transfer` logs to the active address are scanned in automatically-shrinking block chunks. Unknown tokens are identified on-chain (metadata + live balance) and surfaced in a review banner with a scam warning — **never auto-imported**. The user can Add or Dismiss each one (dismissals persist locally). Contracts whose metadata cannot be decoded are shown as unverified. |
@@ -64,13 +64,13 @@ Coin logos are resolved by exact contract address, merged from five public regis
 
 ## What is intentionally not included
 
-- **Token creation / deployment.** Creating BEP-20 tokens from the wallet is out of scope for v1.4.0. No token-deployment UI or fee/quota estimate for deployment is shipped. (If it is added later it will live outside normal wallet flows and show real deployment parameters and costs.)
-- **Aggregators, routes longer than 2 hops, split or cross-DEX routes.** Swaps use one verified V2-style router per swap with either a direct pair or one intermediate hub (WBNB, USDT or USDC on mainnet). Multi-hop routing is capped at 2 hops, all hops must exist on that same DEX's verified factory, and routes are never split across venues or DEXes. No third-party aggregator or arbitrary custom-output swap is supported.
+- **Token creation / deployment.** Creating BEP-20 tokens from the wallet is out of scope for v1.5.0. No token-deployment UI or fee/quota estimate for deployment is shipped. (If it is added later it will live outside normal wallet flows and show real deployment parameters and costs.)
+- **Aggregators, split or cross-DEX routes, more than 3 hops.** Swaps use one verified V2-style router per swap with a direct pair, a 2-hop route through WBNB/USDT/USDC/BUSD/FDUSD, or — only when no direct or 2-hop route exists — a 3-hop fallback through two distinct hubs on that same DEX's verified factory. All hops must exist on that same verified factory, and routes are never split across venues or DEXes. Ordinary swaps are exact-input; no third-party aggregator or arbitrary custom-output swap is supported.
 - **Full incoming transaction history.** There is no keyless BSC explorer API that lists an address's full history, so the activity feed lists transactions sent from this wallet only. Incoming detection scans a rolling recent window (~1,200 blocks on first scan, then incremental blocks) for BEP-20 `Transfer` logs to the active address and native balance increases between polls; older transfers are not listed.
 - **iOS.** Android only. The `ios/` folder has been removed.
 - **WalletConnect / injected dApp browser / hardware wallets.** The Explore tab lists external dApp links that open in the system browser; the app never connects to them or signs for them.
 - **ENS-style names.**
-- **Removing an imported private-key account from the vault.** Imported accounts can be renamed but not deleted individually in v1.4.0; resetting the wallet removes everything.
+- **Removing an imported private-key account from the vault.** Imported accounts can be renamed but not deleted individually in v1.5.0; resetting the wallet removes everything.
 - **Real swaps at arbitrary custom output ignoring liquidity.** The Sandbox Swap Lab is explicitly a local simulation; no on-chain transaction can promise or fabricate an arbitrary output or market value.
 - **Uploading logos or using the app as an image host.** Custom logo URLs must be public `https://` image links; local files, `http://`, `data:` and `javascript:` URLs are rejected.
 - **Price alerts, push notifications, widgets.**
@@ -188,32 +188,32 @@ Add these **repository secrets** (Settings → Secrets and variables → Actions
 Publish a release:
 
 ```bash
-git tag -a v1.4.0 -m "SHADOWLYNX WALLET v1.4.0"
+git tag -a v1.5.0 -m "SHADOWLYNX WALLET v1.5.0"
 git push origin main
-git push origin v1.4.0
+git push origin v1.5.0
 ```
 
 See [`docs/RELEASE.md`](docs/RELEASE.md) for the full step-by-step runbook.
 
 ## Release APK URL
 
-The signed `v1.4.0` APK is published on GitHub Releases:
+The signed `v1.5.0` APK is published on GitHub Releases:
 
 ```
-https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.4.0/SHADOWLYNX-WALLET.apk
+https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.5.0/SHADOWLYNX-WALLET.apk
 ```
 
 Checksum file (published next to the APK):
 
 ```
-https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.4.0/SHADOWLYNX-WALLET.apk.sha256
+https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.5.0/SHADOWLYNX-WALLET.apk.sha256
 ```
 
-Release page: <https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/tag/v1.4.0>
+Release page: <https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/tag/v1.5.0>
 
-Signing certificate SHA-256: `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb659e790641beeb` (same release key as v1.0.0–v1.3.0, so v1.4.0 installs as an in-place update). After downloading, verify the checksum with `sha256sum -c SHADOWLYNX-WALLET.apk.sha256` before installing.
+Signing certificate SHA-256: `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb659e790641beeb` (same release key as v1.0.0–v1.4.0, so v1.5.0 installs as an in-place update). After downloading, verify the checksum with `sha256sum -c SHADOWLYNX-WALLET.apk.sha256` before installing.
 
-Previous releases remain available on the [releases page](https://github.com/jesdanprincez-del/shadow-broker-wallet/releases) (v1.0.0 as `SHADOW-BROKER-WALLET.apk`, v1.1.0–v1.4.0 as `SHADOWLYNX-WALLET.apk`).
+Previous releases remain available on the [releases page](https://github.com/jesdanprincez-del/shadow-broker-wallet/releases) (v1.0.0 as `SHADOW-BROKER-WALLET.apk`, v1.1.0–v1.5.0 as `SHADOWLYNX-WALLET.apk`).
 
 ---
 
@@ -263,7 +263,17 @@ Swaps execute through verified V2-compatible DEX routers for the selected chain.
 
 Mainnet WBNB is `0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c`; testnet WBNB is `0xae13d989dac2f0debff460ac112a837c89baa7cd`. The additional mainnet routers/factories were verified live against `factory()` and `WETH()`; runtime verification still runs before any quote or approval.
 
-Quotes come from each hop's `getReserves()` and the router's `getAmountsOut()` for the full path. For every verified DEX the app evaluates the direct pair and 2-hop paths through WBNB (plus USDT and USDC on mainnet), then compares every successful quote across sources and routes (highest output first). A source or an exact route can be selected manually; the selected `dexId`, router and route path are locked during execution refresh, so the approval spender and swap router can never drift apart, and a failed route cannot silently fall back to another path. Evidence of a 2-hop route includes the displayed route symbols and per-hop impacts. Any non-zero reserves can be quoted, but price impact guards remain: each hop's `amountIn / (reserveIn + amountIn)` is combined as `1 − Π(1 − hopImpact)`, showing a warning at ≥ 3 % and disabling Review at ≥ 10 %. Slippage is selectable (default 0.5 %), and `minOut` is rounded down. ERC-20 swaps approve exactly `amountIn` to the selected verified router — never unlimited. No swap is ever simulated as successful: if no verified pool route exists, has no liquidity, or the RPC fails, the UI says the swap is unavailable. The Sandbox Swap Lab is separate, labelled `SIMULATED`, and never builds or sends transactions.
+Quotes come from each hop's `getReserves()` and the router's `getAmountsOut()` for the full path. For every verified DEX the app evaluates the direct pair and 2-hop paths through WBNB (plus USDT, USDC, BUSD and FDUSD on mainnet). If no direct or 2-hop route produces a quote, it falls back to 3-hop paths through two distinct hubs on that same verified factory (`in → hub A → hub B → out`). Every successful quote is compared across sources and routes (highest output first). A source or an exact route can be selected manually; the selected `dexId`, router and route path are locked during execution refresh, so the approval spender and swap router can never drift apart, and a failed route cannot silently fall back to another path. Evidence of a multi-hop route includes the displayed route symbols, hop count and per-hop impacts. Any non-zero reserves can be quoted, but price impact guards remain: each hop's `amountIn / (reserveIn + amountIn)` is combined as `1 − Π(1 − hopImpact)`, showing a warning at ≥ 3 % and disabling Review at ≥ 10 %. Slippage is selectable (0.1 % / 0.5 % / 1 % / 3 % presets, default 0.5 %, or custom 0.01 %–50 %), and `minOut` is rounded down.
+
+Execution is hardened against common swap failures without weakening the guards:
+
+- **Reviewed-minimum guard.** After re-quoting the locked route, if the fresh output is below the minimum output shown in the Review sheet, signing is refused. If it is above that floor but the fresh `minOut` is lower, the on-chain `minOut` is tightened to the reviewed floor so the user can never receive less than they reviewed.
+- **Allowance polling.** ERC-20 swaps approve exactly `amountIn` to the verified router of the locked DEX — never unlimited — then wait for the approval receipt and poll `allowance()` for up to 20 s (public RPCs can lag a block) before re-quoting and signing the swap.
+- **Fresh balance checks.** Immediately before signing, native BNB and input-token balances are re-read and compared against the amount plus the estimated network fee, so stale balances cannot produce a doomed transaction.
+- **Fee-on-transfer compatibility.** For tokens that take a transfer tax, standard V2 swaps revert because `getAmountsOut()` cannot see the tax. The Swap screen has a **Fee-on-transfer token** toggle that forces the router's balance-checking `*SupportingFeeOnTransferTokens` method; even when the toggle is off, gas estimation tries the standard method first and automatically falls back to the compatible method if the standard simulation reverts. The exact calldata that passed gas simulation is the calldata that gets signed, and the router still enforces `minOut` on the recipient balance — the user must pick slippage that covers the tax.
+- **Clear revert diagnostics.** Common router reverts (`INSUFFICIENT_OUTPUT_AMOUNT`, `EXPIRED`, `INSUFFICIENT_LIQUIDITY`, `TRANSFER_FROM_FAILED`, `TRANSFER_FAILED`, `K`/transfer-tax failures) are mapped to actionable messages instead of raw hex.
+
+No swap is ever simulated as successful: if no verified pool route exists, has no liquidity, or the RPC fails, the UI says the swap is unavailable. The Sandbox Swap Lab is separate, labelled `SIMULATED`, and never builds or sends transactions.
 
 ## On-chain price fallback and incoming detection
 
@@ -313,13 +323,13 @@ The suite covers:
 - BIP-39/BIP-44 wallet generation, validation and derivation against public test vectors (including `HDNodeWallet.fromPhrase` cross-checks),
 - raw private-key validation, normalisation, address derivation and account ids,
 - coin-logo URL validation (including host allowlist and private/reserved host rejection), multi-source registry merging, retry/partial-failure behaviour, Trust Wallet URL construction and candidate priority/fallback (custom → token list → Trust Wallet),
-- multi-DEX quoting across all eight verified mainnet sources, router verification, direct and 2-hop route discovery/comparison, locked route/DEX approvals/swaps, on-chain reserve pricing (tiny and sub-`1e-8` prices, multi-hop graph routes, low-liquidity flags, stable/WBNB/BUSD anchors, priced-token bridges), pool discovery, external pool parsers, incoming Transfer-log parsing/scanning/identification, dApp URL validation, and the sandbox simulator,
+- multi-DEX quoting across all eight verified mainnet sources, router verification, direct/2-hop/3-hop-fallback route discovery and comparison, locked route/DEX approvals/swaps, fee-on-transfer router encoding and simulation fallback, reviewed-minimum enforcement, allowance polling and revert-reason mapping, on-chain reserve pricing (tiny and sub-`1e-8` prices, multi-hop graph routes, low-liquidity flags, stable/WBNB/BUSD anchors, priced-token bridges), pool discovery, external pool parsers, incoming Transfer-log parsing/scanning/identification, dApp URL validation, and the sandbox simulator,
 - vault schema v2: v1.0.0 → v2 migration, private-key-only and mixed vaults, duplicate/invalid key rejection, encrypted storage without plaintext key leaks, dark-mode defaults / appearance normalisation, and palette / logo-style / dashboard-design settings,
 - address validation (EIP-55 checksums), QR payload extraction, explorer URLs and chain IDs,
 - exact base-unit parsing and display precision formatting, custom decimal parsing, dust handling, tiny-value/scientific price and fiat formatting, slippage `minOut`, price impact and fiat formatting,
 - RPC failover, chain mismatch rejection, retryable vs deterministic errors and JSON-RPC batches (mocked `fetch`),
-- V2 direct and 2-hop swap quotes, multi-DEX router verification, route locking, approval logic, swap transaction encoding and per-hop/combined price-impact thresholds (mocked RPC),
-- vault AES-256-GCM round-trips, tamper detection, PIN mode, biometric/Keystore mode, mode switching and reset (in-memory AsyncStorage/Keychain doubles, public test phrase only). 166 tests across 15 suites; the v1.4.0 multi-DEX/multi-hop, pricing-graph, tiny-value and custom-decimal changes are unit-tested with mocked RPC/fetch and have not been runtime-tested on a device.
+- V2 direct, 2-hop and 3-hop-fallback swap quotes, multi-DEX router verification, route locking, approval logic, swap transaction encoding, fee-on-transfer methods, gas-estimation fallback, reviewed-minimum guard, allowance polling and per-hop/combined price-impact thresholds (mocked RPC),
+- vault AES-256-GCM round-trips, tamper detection, PIN mode, biometric/Keystore mode, mode switching and reset (in-memory AsyncStorage/Keychain doubles, public test phrase only). 177 tests across 16 suites; the v1.5.0 swap-execution hardening (3-hop fallback, fee-on-transfer handling, reviewed-minimum guard, allowance polling, revert mapping) and the earlier multi-DEX/multi-hop, pricing-graph, tiny-value and custom-decimal changes are unit-tested with mocked RPC/fetch and have not been runtime-tested on a device.
 
 No test touches the network, a real device keystore, or a real wallet.
 
@@ -332,7 +342,7 @@ These flows rely on native modules or hardware and **must be verified on a physi
 - [ ] Onboarding → **Import private key** with a throwaway testnet key: address preview matches, private-key-only wallet hides Reveal recovery phrase, and the account can send/swap and reveal its key after re-authentication.
 - [ ] Import a second private key into an existing wallet (Accounts → Import private key and the dashboard account sheet); verify the IMPORTED badge, duplicate-key rejection, custom label rename, and that the recovery phrase does not restore the imported account.
 - [ ] Import an invalid/short private key and confirm it is rejected before any vault write; confirm the private key is never shown in logs or plaintext storage.
-- [ ] Upgrade-install v1.4.0 over a v1.3.0 install: accounts, labels, balances, dark-mode setting, precision overrides and custom tokens remain; a v1.0.0 → v1.4.0 upgrade should also still unlock and migrate to v2.
+- [ ] Upgrade-install v1.5.0 over a v1.4.0 install: accounts, labels, balances, dark-mode setting, precision overrides and custom tokens remain; a v1.0.0 → v1.5.0 upgrade should also still unlock and migrate to v2.
 - [ ] Biometric unlock prompt appears and unlocks; cancelling it fails cleanly. Repeat with device PIN fallback.
 - [ ] App PIN mode: create, lock/unlock, wrong PIN rejected, change PIN, switch to biometric mode and back.
 - [ ] Auto-lock after 2 minutes in background; screenshots are blocked (`FLAG_SECURE`).
@@ -344,7 +354,10 @@ These flows rely on native modules or hardware and **must be verified on a physi
 - [ ] Dark mode is selected by default on a fresh install; the dashboard sun/moon button toggles dark/light; Settings → Dark mode and Appearance (System/Light/Dark) stay in sync and persist across restarts; check sheets, inputs and status bar in both themes; long labels, small screens.
 - [ ] Coin logos: on mainnet, real logos appear for curated tokens and an imported token when available across the merged sources; verify fallback monogram when offline or when Load real coin logos is off; verify a copycat contract with the same symbol does NOT get the original logo; test partial source failure (e.g. airplane-mode mid-load).
 - [ ] Multi-DEX swap on mainnet: compare quotes across all eight verified sources (PancakeSwap V2/V1, BiSwap, ApeSwap, SushiSwap, BabySwap, BabyDogeSwap, Uniswap V2 BSC), select a source, approve an ERC-20 exactly to that router, confirm the executed router matches, and verify extreme price impact (≥10 %) still blocks Review.
-- [ ] 2-hop swap on mainnet: choose a token pair with no direct pool on one DEX but a TKA → WBNB (or USDT/USDC) → TKB route; confirm the route symbols, per-hop impact and pool count appear, the output beats/compares correctly with direct quotes, the exact route is locked through approval and confirmation, and a missing-hop locked route fails instead of silently switching paths.
+- [ ] 2-hop swap on mainnet: choose a token pair with no direct pool on one DEX but a TKA → WBNB/USDT/USDC/BUSD/FDUSD → TKB route; confirm the route symbols, per-hop impact and pool count appear, the output beats/compares correctly with direct quotes, the exact route is locked through approval and confirmation, and a missing-hop locked route fails instead of silently switching paths.
+- [ ] 3-hop fallback swap on mainnet: find a pair with no direct or 2-hop pool on one verified DEX but a TKA → hub A → hub B → TKB route on that same factory; confirm the 3-hop quote appears only when no shorter route exists, shows three hops and per-hop impacts, locks the 4-address path through approval and confirmation, and never switches to another DEX or path.
+- [ ] Fee-on-transfer token: swap a token with a known transfer tax (use testnet only if such a token is available); confirm the standard estimate either auto-falls back to the fee-on-transfer-compatible method or the toggle forces it, that the review/result screens show the fee-on-transfer method, that slippage covers the tax, and that a tax larger than slippage reverts with a readable message rather than reporting success.
+- [ ] Swap execution guards: leave the Review sheet open while the pool moves; confirm execution refuses to sign if fresh output falls below the reviewed minimum, and otherwise tightens the on-chain minimum to the reviewed floor. After an ERC-20 approval on a lagging RPC, confirm the allowance poll lets the swap continue without a spurious failure.
 - [ ] On-chain prices: find or deploy a tracked token without a market price, confirm a tiny pool still yields a labelled price, confirm a token with only an intermediate-token pool gets a 2-hop route (route and hop count shown on token details), confirm very small prices display with significant digits/scientific notation instead of `$0`, confirm < $1,000 pools show LOW LIQUIDITY and are excluded from the total, and toggle On-chain pool prices off.
 - [ ] Incoming detection: send an unknown BEP-20 token and tBNB/BNB to the active address; confirm the review banner appears with warning, Add/Dismiss work and persist, nothing is auto-imported, and dismissed keys do not reappear.
 - [ ] Explore: open external dApp links in the browser, load on-chain pools, load third-party pools on mainnet, verify links are https and errors degrade gracefully.
@@ -360,7 +373,7 @@ These flows rely on native modules or hardware and **must be verified on a physi
 ## Known limitations
 
 - Not audited. Treat as beta software; see the warning at the top.
-- Swap coverage is limited to direct pairs and 2-hop routes (through WBNB/USDT/USDC) on a single verified V2-style router at a time; third-party aggregators, routes longer than 2 hops, split orders and cross-DEX multi-hop routes are not implemented. Every additional DEX router increases contract exposure, so prefer the default PancakeSwap V2 source unless another route clearly wins.
+- Swap coverage uses a single verified V2-style router per swap: direct pairs, 2-hop routes through WBNB/USDT/USDC/BUSD/FDUSD, or a 3-hop fallback through two hubs only when no direct or 2-hop route exists. Third-party aggregators, routes longer than 3 hops, split orders and cross-DEX multi-hop routes are not implemented. Fee-on-transfer mode depends on the selected router exposing the standard balance-checking `*SupportingFeeOnTransferTokens` methods; if a router lacks them or the tax exceeds the selected slippage, the simulation or transaction fails with an error. Every additional DEX router increases contract exposure, so prefer the default PancakeSwap V2 source unless another route clearly wins.
 - On-chain pool prices are derived from a graph search over verified pools, including multi-hop routes through intermediate tokens, and are manipulable — especially in shallow pools or when an intermediate token has only a tiny pool. They are best-effort display data, flagged when the final-hop pool is under $1,000 and excluded from the total. Anyone can create a pool at an arbitrary ratio, so a displayed on-chain price does not make a token valuable.
 - Incoming detection is best-effort and windowed; it cannot prove an asset is safe, and unsolicited tokens may be scams. Never approve or trade unknown tokens.
 - The Sandbox Swap Lab is a simulation only: custom output amounts and demo prices have no on-chain or market meaning.
@@ -369,7 +382,7 @@ These flows rely on native modules or hardware and **must be verified on a physi
 - Public RPC endpoints can rate-limit or change; the client rotates and reports failures, but availability is not guaranteed.
 - A 6-digit app PIN without the device's hardware keystore (e.g. rooted device, extracted data) is only as strong as PBKDF2 + the Keystore pepper.
 - On rooted/compromised devices, or devices without a secure lock screen, security guarantees are reduced or the app may refuse device-auth mode.
-- Token creation, swap aggregators, routes longer than 2 hops, split/cross-DEX routing, full incoming history, removing individual imported accounts, and iOS are not implemented (see above).
+- Token creation, swap aggregators, routes longer than 3 hops, split/cross-DEX routing, full incoming history, removing individual imported accounts, and iOS are not implemented (see above).
 - Imported private keys are only as safe as your device and your offline backup; the app does not print or back up private keys for you.
 - Coin logos are remote images from third-party public registries/hosts (and custom URLs you choose). A logo is cosmetic only and never proves a token is legitimate; always verify the contract address.
 - BEP-20 has no standard on-chain logo method, so automatic logos come from public token lists matched by contract address rather than read from the token contract itself.
