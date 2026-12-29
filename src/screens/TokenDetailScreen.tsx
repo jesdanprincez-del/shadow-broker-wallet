@@ -13,7 +13,7 @@ import { NetworkBadge } from '../components/NetworkBadge';
 import { fonts, radius } from '../theme';
 import { keyOf } from '../core/tokens';
 import { validateLogoUrl } from '../core/logos';
-import { formatFiat, formatPrice, formatTokenAmount } from '../core/precision';
+import { formatFiat, formatFiatPrecise, formatPrice, formatTokenAmount, parseDecimalPrecision } from '../core/precision';
 import { clampPrecision } from '../core/precision';
 import { shortAddress } from '../core/validation';
 
@@ -33,6 +33,8 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
   const [removeOpen, setRemoveOpen] = useState(false);
   const [logoUrlText, setLogoUrlText] = useState(() => (token ? s.logoUrls[keyOf(token)] ?? '' : ''));
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [customPrecision, setCustomPrecision] = useState('');
+  const [precisionError, setPrecisionError] = useState<string | null>(null);
 
   if (!token) {
     return (
@@ -80,6 +82,23 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
   const step = (delta: number) => {
     const next = Math.max(0, Math.min(token.decimals, effectiveDisplay + delta));
     setTokenPrecision(key, next);
+    setPrecisionError(null);
+  };
+
+  const applyCustomPrecision = () => {
+    const parsed = parseDecimalPrecision(customPrecision, token.decimals);
+    if (parsed == null) {
+      setPrecisionError(
+        token.decimals === 0
+          ? 'This token has no fractional units; use 0 decimals'
+          : `Enter a whole number from 0 to ${token.decimals}`,
+      );
+      return;
+    }
+    setTokenPrecision(key, parsed);
+    setPrecisionError(null);
+    setCustomPrecision('');
+    showToast(`Display precision set to ${parsed} ${parsed === 1 ? 'decimal' : 'decimals'}`, 'success');
   };
 
   const copy = (text: string, label: string) => {
@@ -151,7 +170,7 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
             ? balance == null
               ? 'Fiat value unavailable'
               : fiatValue != null
-                ? `≈ ${formatFiat(fiatValue, currency)}`
+                ? `≈ ${formatFiatPrecise(fiatValue, currency)}`
                 : 'Fiat price unavailable'
             : chain.isTestnet
               ? 'Testnet tokens have no fiat value'
@@ -187,9 +206,15 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
           <Card>
             <KeyValueRow label="Source" value="On-chain DEX pool reserves" valueColor={colors.accent} bold />
             {priceMeta.dexName ? <KeyValueRow label="DEX" value={priceMeta.dexName} /> : null}
+            {priceMeta.routeSymbols && priceMeta.routeSymbols.length > 1 ? (
+              <KeyValueRow
+                label="Pricing route"
+                value={`${priceMeta.routeSymbols.join(' → ')}${priceMeta.hopCount && priceMeta.hopCount > 1 ? ` · ${priceMeta.hopCount} pools` : ''}`}
+              />
+            ) : null}
             {priceMeta.anchorSymbol ? (
               <KeyValueRow
-                label="Priced against"
+                label={priceMeta.hopCount && priceMeta.hopCount > 1 ? 'Final hop against' : 'Priced against'}
                 value={`${priceMeta.anchorSymbol}${priceMeta.anchorSource ? ` (${priceMeta.anchorSource === 'market' ? 'market rate' : priceMeta.anchorSource === 'stable-1usd' ? 'stablecoin $1 peg' : 'on-chain pool'})` : ''}`}
               />
             ) : null}
@@ -343,6 +368,37 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
               </Pressable>
             );
           })}
+        </View>
+
+        <View style={{ marginTop: 14 }}>
+          <Text style={{ fontFamily: fonts.medium, fontSize: 12.5, color: colors.textSecondary, marginBottom: 7, marginLeft: 2 }}>
+            Custom decimals (0–{token.decimals})
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+            <Input
+              value={customPrecision}
+              onChangeText={text => {
+                setCustomPrecision(text.replace(/[^\d]/g, '').slice(0, 3));
+                setPrecisionError(null);
+              }}
+              placeholder={`e.g. ${Math.min(token.decimals, 12)}`}
+              keyboardType="number-pad"
+              maxLength={3}
+              error={precisionError}
+              containerStyle={{ flex: 1 }}
+              testID="precision-custom-input"
+              accessibilityLabel="Custom display decimals"
+            />
+            <Button
+              title="Apply"
+              variant="secondary"
+              size="md"
+              fullWidth={false}
+              onPress={applyCustomPrecision}
+              style={{ marginTop: 3 }}
+              testID="precision-custom-apply"
+            />
+          </View>
         </View>
 
         <View style={[styles.previewBox, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>

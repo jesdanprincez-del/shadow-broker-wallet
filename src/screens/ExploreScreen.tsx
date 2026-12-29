@@ -404,7 +404,7 @@ export function ExploreScreen() {
   const renderSwapSources = () => (
     <>
       <Note tone="info" icon="shieldCheck">
-        In-app swaps quote direct pairs on every verified {chain.shortName} source below and compare output across all of them, with no minimum-liquidity cutoff (price-impact guards still apply). Each router&apos;s factory() and WETH() are checked on-chain before it can quote or receive an approval.
+        In-app swaps quote direct pairs and 2-hop routes (through WBNB{chain.chainId === 56 ? ', USDT and USDC' : ''}) on every verified {chain.shortName} source below and compare output across all of them, with no minimum-liquidity cutoff (price-impact guards still apply). Each router&apos;s factory() and WETH() are checked on-chain before it can quote or receive an approval, and the selected route is locked for approval and execution.
       </Note>
 
       <View style={{ gap: 10, marginTop: 14 }}>

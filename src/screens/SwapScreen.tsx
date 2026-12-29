@@ -84,6 +84,7 @@ interface SwapResultState {
   decimalsOut: number;
   minOut: bigint;
   dexName: string;
+  routeSymbols: string[];
 }
 
 const FALLBACK_SWAP_GAS = 300_000n;
@@ -545,6 +546,7 @@ export function SwapScreen() {
           amountIn: quote.amountIn,
           owner: account.address,
           slippageBps,
+          routePath: quote.path,
         },
         quote.dexId,
       );
@@ -620,6 +622,7 @@ export function SwapScreen() {
             amountIn: quote.amountIn,
             owner: account.address,
             slippageBps,
+            routePath: quote.path,
           },
           quote.dexId,
         );
@@ -691,6 +694,7 @@ export function SwapScreen() {
         decimalsIn: tokenIn.decimals,
         decimalsOut: tokenOut.decimals,
         dexName: fresh.dexName,
+        routeSymbols: fresh.routeSymbols,
       };
       setReviewOpen(false);
       setResult(swapSummary);
@@ -753,6 +757,7 @@ export function SwapScreen() {
             <KeyValueRow label="You received (quoted)" value={`${formatTokenAmount(result.amountOut, result.decimalsOut, Math.min(result.decimalsOut, 8))} ${result.symbolOut}`} bold />
             <KeyValueRow label="Minimum received" value={`${formatTokenAmount(result.minOut, result.decimalsOut, Math.min(result.decimalsOut, 8))} ${result.symbolOut}`} />
             <KeyValueRow label="Swap source" value={result.dexName} />
+            <KeyValueRow label="Route" value={result.routeSymbols.join(' → ')} />
             <KeyValueRow label="Network" value={`${chain.name} (${chain.chainId})`} />
             <KeyValueRow label="Network fee" value={result.fee != null ? `${formatTokenAmount(result.fee, 18, 8)} ${chain.nativeSymbol}` : 'Pending'} />
             <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 8 }} />
@@ -777,8 +782,10 @@ export function SwapScreen() {
           <View style={{ marginTop: 14 }}>
             <Note tone={result.status === 'failed' ? 'danger' : result.status === 'confirmed' ? 'success' : 'warning'} icon="shieldCheck">
               {result.status === 'failed'
-                ? 'If you approved this token in the previous step, the allowance remains for the exact amount. Retrying the swap will reuse that approval.'
-                : 'Quoted output is based on pool reserves at the time of signing. The minimum received amount is enforced on-chain by the router.'}
+                ? 'The swap transaction reverted and the quoted output was not received. If an approval was confirmed separately, that exact allowance may still remain; check balances before retrying.'
+                : result.status === 'confirmed'
+                  ? 'The swap settled on-chain. Quoted output uses pool reserves at signing time; the minimum received amount was enforced on-chain by the router.'
+                  : 'Quoted output is based on pool reserves at the time of signing. The minimum received amount is enforced on-chain by the router once the swap confirms.'}
             </Note>
           </View>
 
@@ -819,7 +826,7 @@ export function SwapScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Header title="Swap" subtitle="Multi-DEX · verified direct pairs" right={<NetworkBadge />} />
+        <Header title="Swap" subtitle="Multi-DEX · direct & 2-hop routes" right={<NetworkBadge />} />
         <TestnetRibbon />
 
         {/* You pay */}
@@ -994,6 +1001,13 @@ export function SwapScreen() {
 
         {quote && tokenIn && tokenOut ? (
           <Card style={{ marginTop: 12 }}>
+            <KeyValueRow label="Route" value={quote.routeSymbols.join(' → ')} bold />
+            {quote.hopCount > 1 ? (
+              <KeyValueRow
+                label="Route hops"
+                value={`${quote.hopCount} pools · ${quote.hopPriceImpactsBps.map(bps => `${(bps / 100).toFixed(2)}%`).join(' + ')} impact`}
+              />
+            ) : null}
             <KeyValueRow label="Rate" value={rateDisplay ?? '—'} />
             <KeyValueRow
               label="Price impact"
@@ -1119,7 +1133,7 @@ export function SwapScreen() {
         />
         <View style={{ marginTop: 12 }}>
           <Note tone="neutral" icon="shieldCheck">
-            Swaps route through the highest-output verified V2-compatible router on {chain.shortName} ({availableDexes.map(d => d.name).join(', ')}) using direct pairs only. Each router's factory() and WETH() are verified on-chain before use; quotes come from live pool reserves. If no verified direct pool exists, or price impact is extreme, swapping is disabled. Low-liquidity pools can be highly volatile — check price impact.
+            Swaps route through the highest-output verified V2-compatible router on {chain.shortName} ({availableDexes.map(d => d.name).join(', ')}) using direct pairs and 2-hop routes through WBNB{chain.chainId === 56 ? ', USDT and USDC' : ''}. Each router's factory() and WETH() are verified on-chain before use; quotes come from live pool reserves and the selected route is locked through approval and execution. If no verified pool route exists, or price impact is extreme, swapping is disabled. Low-liquidity pools can be highly volatile — check price impact.
           </Note>
         </View>
       </ScrollView>
@@ -1231,6 +1245,7 @@ export function SwapScreen() {
               label={quote.needsApproval ? 'Step 2 · Swap' : 'Swap'}
               value={`${quote.dexName} router · ${shortAddress(quote.router, 6)}`}
             />
+            <KeyValueRow label="Route" value={quote.routeSymbols.join(' → ')} />
             <KeyValueRow label="Minimum received" value={`${formatTokenAmount(quote.minOut, tokenOut.decimals, Math.min(tokenOut.decimals, 8))} ${tokenOut.symbol}`} bold />
             <KeyValueRow label="Slippage tolerance" value={formatPercentFromBps(slippageBps)} />
             <KeyValueRow

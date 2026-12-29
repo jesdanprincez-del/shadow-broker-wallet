@@ -8,6 +8,7 @@ import { Button, Card, Header, Note, Pill, Screen, SheetModal } from '../compone
 import { Icon } from '../components/Icon';
 import { fonts } from '../theme';
 import { CHAINS, type ChainId, type NetworkKey } from '../core/chains';
+import { dexesForChain } from '../core/dexes';
 
 const ORDER: NetworkKey[] = ['mainnet', 'testnet'];
 
@@ -94,7 +95,10 @@ export function NetworkScreen() {
             <View style={{ marginTop: 12, gap: 6 }}>
               <Row label="Native coin" value={chain.nativeName} />
               <Row label="Explorer" value={chain.explorerUrl.replace('https://', '')} />
-              <Row label="Swaps" value="PancakeSwap V2 (router verified on-chain)" />
+              <Row
+                label="Swaps"
+                value={`${dexesForChain(chain.chainId).length} verified DEX router${dexesForChain(chain.chainId).length === 1 ? '' : 's'} · direct & 2-hop`}
+              />
               <Row label="Fiat values" value={chain.isTestnet ? 'Not available on testnet' : 'Available (public price feeds)'} />
             </View>
 
@@ -147,7 +151,7 @@ export function NetworkScreen() {
             </Note>
             <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, color: colors.textSecondary, marginTop: 12, lineHeight: 20 }}>
               {target.isTestnet
-                ? 'You will see your testnet balances and testnet activity. Swaps use the verified PancakeSwap V2 testnet router. To try swaps you may need testnet liquidity — the faucet gives you tBNB.'
+                ? 'You will see your testnet balances and testnet activity. Swaps use the verified PancakeSwap V2 testnet router (direct & 2-hop). To try swaps you may need testnet liquidity — the faucet gives you tBNB.'
                 : 'You will see your mainnet balances and mainnet activity. Double-check the network badge before every transaction.'}
             </Text>
             <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: colors.textMuted, marginTop: 10, lineHeight: 18 }}>

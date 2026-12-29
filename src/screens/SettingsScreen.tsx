@@ -33,7 +33,7 @@ import {
   type PaletteId,
 } from '../theme';
 import { APP_VERSION } from '../core/config';
-import { CURRENCIES, formatFiat } from '../core/precision';
+import { CURRENCIES, formatFiat, parseDecimalPrecision } from '../core/precision';
 import { shortAddress } from '../core/validation';
 import { addressColor } from '../core/format';
 
@@ -108,6 +108,8 @@ export function SettingsScreen() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [currencyOpen, setCurrencyOpen] = useState(false);
   const [precisionOpen, setPrecisionOpen] = useState(false);
+  const [customPrecision, setCustomPrecision] = useState('');
+  const [precisionError, setPrecisionError] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
 
@@ -148,6 +150,25 @@ export function SettingsScreen() {
   const hdCount = wallet.accounts.filter(a => a.kind === 'hd').length;
   const importedCount = wallet.accounts.filter(a => a.kind === 'privateKey').length;
   const precisionLabel = s.defaultPrecision == null ? 'Native (full)' : `${s.defaultPrecision} decimals`;
+
+  const openPrecision = () => {
+    setCustomPrecision('');
+    setPrecisionError(null);
+    setPrecisionOpen(true);
+  };
+
+  const applyCustomPrecision = () => {
+    const parsed = parseDecimalPrecision(customPrecision, 255);
+    if (parsed == null) {
+      setPrecisionError('Enter a whole number from 0 to 255');
+      return;
+    }
+    updateSettings({ defaultPrecision: parsed });
+    setPrecisionError(null);
+    setCustomPrecision('');
+    setPrecisionOpen(false);
+    showToast(`Default display precision set to ${parsed} ${parsed === 1 ? 'decimal' : 'decimals'}`, 'success');
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -254,7 +275,7 @@ export function SettingsScreen() {
             title="Default display precision"
             subtitle="Display only — never changes balances or transaction amounts"
             right={<Text style={{ fontFamily: fonts.medium, fontSize: 13, color: colors.textSecondary }}>{precisionLabel}</Text>}
-            onPress={() => setPrecisionOpen(true)}
+            onPress={openPrecision}
             testID="settings-precision"
           />
           <ToggleRow
@@ -573,7 +594,37 @@ export function SettingsScreen() {
             </Pressable>
           );
         })}
-        <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, marginTop: 4 }}>
+        <View style={{ marginTop: 8 }}>
+          <Text style={{ fontFamily: fonts.medium, fontSize: 12.5, color: colors.textSecondary, marginBottom: 7, marginLeft: 2 }}>
+            Custom default decimals (0–255)
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+            <Input
+              value={customPrecision}
+              onChangeText={text => {
+                setCustomPrecision(text.replace(/[^\d]/g, '').slice(0, 3));
+                setPrecisionError(null);
+              }}
+              placeholder="e.g. 12"
+              keyboardType="number-pad"
+              maxLength={3}
+              error={precisionError}
+              containerStyle={{ flex: 1 }}
+              testID="default-precision-custom-input"
+              accessibilityLabel="Custom default display decimals"
+            />
+            <Button
+              title="Apply"
+              variant="secondary"
+              size="md"
+              fullWidth={false}
+              onPress={applyCustomPrecision}
+              style={{ marginTop: 3 }}
+              testID="default-precision-custom-apply"
+            />
+          </View>
+        </View>
+        <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, marginTop: 10 }}>
           Tokens with fewer decimals (e.g. 6) show at most their own native precision. Custom per-token precision is set from each token&apos;s detail screen. Network: chain {chainId}.
         </Text>
       </SheetModal>

@@ -1,4 +1,4 @@
-# Security Model — SHADOWLYNX WALLET v1.3.0
+# Security Model — SHADOWLYNX WALLET v1.4.0
 
 This document describes how the wallet protects secrets, what it defends
 against, and where the limits are. It is written for users and reviewers. It is
@@ -85,7 +85,7 @@ not a substitute for an independent audit — none has been performed.
    as `WRONG_PIN`. The PIN is never stored or compared directly.
 5. Changing the PIN re-wraps the same DEK; the vault ciphertext is not
    re-encrypted. Switching between modes also keeps the same vault and DEK.
-6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.3.0:
+6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.4.0:
    online guessing on the device is limited only by PBKDF2 cost and by the
    attacker needing the Keystore pepper (which on a non-compromised device
    cannot be extracted). This is a known limitation; see § 7.
@@ -131,16 +131,28 @@ Keychain entries.
 - **Confirmation.** Send and swap show a preview (recipient, amount, gas price,
   estimated gas, maximum fee, and for swaps source DEX, price impact, minimum
   received, slippage and pool fee) and require an explicit confirm tap.
-- **Token approvals.** ERC-20 swaps approve exactly `amountIn` to the router of
-  the quote selected for execution — never an unlimited allowance. Every router
-  is verified on-chain (`factory()` and `WETH()`) before quoting, and the chosen
-  DEX is locked through the approval and swap refresh so the spender cannot
-  change after approval. The approval is a separate, previewed and confirmed
-  transaction.
+- **Token approvals and route locking.** ERC-20 swaps approve exactly `amountIn`
+  to the router of the quote selected for execution — never an unlimited
+  allowance. Every router is verified on-chain (`factory()` and `WETH()`) before
+  quoting. The chosen DEX, router and route path are locked through the approval
+  and swap refresh so neither the spender nor the path can change after approval.
+  The approval is a separate, previewed and confirmed transaction.
+- **Multi-hop routing is bounded and checked per hop.** For each verified DEX
+  the wallet considers the direct pair plus 2-hop paths through WBNB (and USDT
+  and USDC on mainnet), capped at 3 path addresses. Every hop's pair address is
+  read from that DEX's verified factory and `getAmountsOut()` must return a
+  successful amount for the whole path; the app does not fall back to another
+  path when a locked route fails. Each hop's price impact is computed from its
+  own input reserve and the impacts are conservatively combined
+  (`1 − Π(1 − hopImpact)`) for the ≥ 3 % warning and ≥ 10 % Review block. All
+  hops execute atomically in one router transaction with a single `minOut`.
 - **No fake results.** Balances, quotes, receipts and market prices come only
   from live reads; failures render error/unavailable states. On-chain pool prices
-  are labelled with their source/pool and low-liquidity warnings, and shallow
-  (< $1,000) on-chain prices are excluded from the portfolio total.
+  are labelled with their source/pool/route and low-liquidity warnings, and
+  shallow (< $1,000) on-chain prices are excluded from the portfolio total.
+  Tiny positive prices keep significant digits and switch to scientific notation
+  below `1e-8` instead of displaying as zero; display precision changes never
+  affect exact integer amounts.
 - **Sandbox is explicitly not a transaction.** The Sandbox Swap Lab runs entirely
   in memory, imports no RPC/wallet module, performs no signing or broadcasting,
   and marks every receipt `simulated: true` with `liquidityChecked: false` and
@@ -158,10 +170,13 @@ Keychain entries.
 - No backend, no analytics, no crash reporting, no remote config.
 - Price data (mainnet only) comes from DefiLlama and open.er-api.com, with an
   on-chain DEX pool-reserve fallback for tokens lacking a market price, and is
-  display-only; it never feeds transaction math. Pool-derived prices are
-  manipulable by anyone who creates or trades in a pool, especially shallow
-  ones; the UI labels them, warns below $1,000 liquidity and excludes those from
-  the portfolio total.
+  display-only; it never feeds transaction math. The fallback searches direct
+  pools against WBNB/USDT/USDC/FDUSD/BUSD and multi-hop routes through bridge
+  tokens (CAKE, BTCB, ETH) and already-priced tokens, reporting the chosen route
+  and hop count. Pool-derived prices are manipulable by anyone who creates or
+  trades in a pool, especially shallow ones, and a manipulable intermediate
+  token can distort downstream prices; the UI labels the DEX/pool/route, warns
+  below $1,000 final-hop liquidity and excludes those from the portfolio total.
 - **Explore is a link directory plus explicit queries.** DApp links are static
   curated https URLs opened in the system browser; the app never injects a
   provider, connects to a dApp or signs on its behalf. Third-party pool feeds
@@ -207,7 +222,9 @@ Keychain entries.
 | Malware on a non-rooted device | App sandbox, `FLAG_SECURE`, Keystore-bound keys | Accessibility services / screen readers could observe an unlocked screen; overlay attacks |
 | Rooted / compromised device | None — the OS is untrusted | All bets off; Keystore may be bypassed |
 | Offline brute force of PIN after extracting app data | PBKDF2 150k + 256-bit Keystore pepper (must also be extracted) | On rooted devices or with a hardware extract, a 6-digit PIN (10^6 space) is weak; use device-auth mode or a strong device lock |
-| Online PIN brute force in the app UI | None in v1.3.0 (no rate limit) | Should be added; keep device-auth mode |
+| Online PIN brute force in the app UI | None in v1.4.0 (no rate limit) | Should be added; keep device-auth mode |
+| Malicious or misconfigured DEX router / fake hop pool | Router `factory()` and `WETH()` verified on-chain before use; every hop pair is fetched from that router's verified factory; route path locked through approval and execution; per-hop and combined price-impact guards | A compromised verified router/factory or a malicious token contract could still behave unexpectedly; users should review route and impact warnings |
+| Manipulated intermediate token in multi-hop pricing | Route and terminal anchor shown on token details; final-hop liquidity warning; low-liquidity prices excluded from total; feature can be disabled | An attacker can seed a deep-looking intermediate pool or move its price; derived prices are display-only and not proof of value |
 | Malicious RPC node | Multi-endpoint failover, chain-ID check, on-chain swap verification, `minOut` | Censorship, stale balances, misleading fee estimates |
 | Phishing / address swap | EIP-55 checksum validation, confirmation sheet, QR parsing limited to addresses | User error / clipboard malware |
 | Supply-chain (npm dependency) | Pinned versions in `package-lock.json`, tests with mocked natives | 5 known npm audit advisories reported at build time; not yet triaged |
@@ -221,7 +238,7 @@ Keychain entries.
 | Malicious or compromised token-list source | Exact contract-address matching; https-only validation; allowlisted image hosts; per-source isolation and retry; stale cache fallback | A compromised allowlisted host could serve altered images or track IPs; logos are cosmetic and never prove legitimacy |
 | Malicious third-party pool feed / dApp link | HTTPS-only constructed links, defensive parsing, no transaction building from feed data, external links require a tap; curated directory | External sites can still phish or change content; third-party feeds can be wrong, delayed or rate-limited |
 
-## 8. Out of scope for v1.3.0
+## 8. Out of scope for v1.4.0
 
 - iOS.
 - Secure enclave attestation / anti-tamper / root detection.
@@ -229,16 +246,17 @@ Keychain entries.
 - Transaction simulation / malicious-contract warnings beyond verified V2 router
   calls, price-impact limits and the unsolicited-token review banner.
 - Multisig, hardware wallets, WalletConnect / injected dApp browser.
-- Multi-hop routing / aggregators; real swaps with arbitrary custom outputs.
+- Swap aggregators, routes longer than 2 hops, split orders or cross-DEX
+  multi-hop routing; real swaps with arbitrary custom outputs.
 - Full incoming transaction history or push notifications for incoming transfers.
 - Independent audit and reproducible builds.
 
 ## 9. Verification quick reference
 
-- Tests: `npm test -- --runInBand` (154 tests across 15 suites at v1.3.0;
+- Tests: `npm test -- --runInBand` (166 tests across 15 suites at v1.4.0;
   mocks only, no network, public BIP-39 / private-key test vectors). The new
-  on-chain pricing, incoming-scan, Explore and Sandbox paths have not been
-  runtime-tested on a physical Android device.
+  multi-DEX/multi-hop swap flow, pricing graph, tiny-value formatting and custom
+  decimal controls have not been runtime-tested on a physical Android device.
 - Type-check and lint: `npm run typecheck && npm run lint`.
 - Release signature: `apksigner verify --print-certs SHADOWLYNX-WALLET.apk`.
 - Keys touched by the app in Android Keystore:

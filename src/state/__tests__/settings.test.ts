@@ -1,4 +1,4 @@
-import { cleanDismissedIncoming, cleanLogoUrls, DEFAULT_SETTINGS, normalizeSettings } from '../SettingsContext';
+import { cleanDismissedIncoming, cleanLogoUrls, cleanPrecisionOverrides, DEFAULT_SETTINGS, normalizeSettings } from '../SettingsContext';
 
 describe('appearance, logo and dashboard settings', () => {
   it('defaults to dark mode, automatic coin logos and the original designs', () => {
@@ -85,5 +85,38 @@ describe('on-chain prices and incoming-token settings', () => {
       '97:0xabcdefabcdefabcdefabcdefabcdefabcdefabcd': true,
     });
     expect(cleanDismissedIncoming(null)).toEqual({});
+  });
+});
+
+describe('display precision settings', () => {
+  it('accepts global precision values up to 255 and rejects invalid ones', () => {
+    expect(normalizeSettings({ defaultPrecision: 0 }).defaultPrecision).toBe(0);
+    expect(normalizeSettings({ defaultPrecision: 12 }).defaultPrecision).toBe(12);
+    expect(normalizeSettings({ defaultPrecision: 255 }).defaultPrecision).toBe(255);
+    expect(normalizeSettings({ defaultPrecision: 256 }).defaultPrecision).toBeNull();
+    expect(normalizeSettings({ defaultPrecision: -1 }).defaultPrecision).toBeNull();
+    expect(normalizeSettings({ defaultPrecision: 2.5 }).defaultPrecision).toBeNull();
+    expect(normalizeSettings({ defaultPrecision: '8' as never }).defaultPrecision).toBeNull();
+  });
+
+  it('keeps only valid per-token precision overrides and normalizes keys', () => {
+    expect(
+      cleanPrecisionOverrides({
+        '56:0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82': 12,
+        '97:native': 0,
+        '56:native': 255,
+        '56:0xdead': 4,
+        '56:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82': 12.5,
+        '56:0x1111111111111111111111111111111111111111': -1,
+        '56:0x2222222222222222222222222222222222222222': '6' as never,
+        bad: 3,
+      }),
+    ).toEqual({
+      '56:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82': 12,
+      '97:native': 0,
+      '56:native': 255,
+    });
+    expect(cleanPrecisionOverrides(null)).toEqual({});
+    expect(normalizeSettings({ precisionOverrides: { '56:0xdead': 4 } as never }).precisionOverrides).toEqual({});
   });
 });

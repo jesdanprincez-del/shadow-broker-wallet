@@ -1,4 +1,5 @@
 import type { RpcClient } from '../rpc';
+import type { DexConfig } from '../dexes';
 import { MAINNET, TESTNET, type ChainConfig } from '../chains';
 import type { Token } from '../tokens';
 import {
@@ -270,7 +271,11 @@ describe('transaction builders', () => {
     priceImpactBps: 99,
     reserveIn: 100n * 10n ** 18n,
     path: [MAINNET.pancake.wbnb, USDT.address.toLowerCase()],
+    pairs: [PAIR],
     pairAddress: PAIR,
+    routeSymbols: ['BNB', 'USDT'],
+    hopCount: 1,
+    hopPriceImpactsBps: [99],
     needsApproval: false,
     allowance: 0n,
     slippageBps: 50,
@@ -493,8 +498,12 @@ describe('multi-DEX quoting', () => {
         minOut: 99n * 10n ** 17n,
         priceImpactBps: 10,
         reserveIn: 10n ** 24n,
-        path: [USDT.address.toLowerCase(), MAINNET.pancake.wbnb] as [string, string],
+        path: [USDT.address.toLowerCase(), MAINNET.pancake.wbnb],
+        pairs: ['0x0000000000000000000000000000000000000012'],
         pairAddress: '0x0000000000000000000000000000000000000012',
+        routeSymbols: ['USDT', 'BNB'],
+        hopCount: 1,
+        hopPriceImpactsBps: [10],
         needsApproval: true,
         allowance: 0n,
         slippageBps: 50,
@@ -522,5 +531,303 @@ describe('multi-DEX quoting', () => {
         'not-a-dex',
       ),
     ).rejects.toThrow(/not available/);
+  });
+});
+
+describe('verified DEX registry', () => {
+  const { MAINNET_DEXES, TESTNET_DEXES } = require('../dexes') as typeof import('../dexes');
+  const { isAddress } = require('ethers') as typeof import('ethers');
+
+  it('ships the extended mainnet DEX list with valid router and factory addresses', () => {
+    expect(MAINNET_DEXES).toHaveLength(8);
+    expect(MAINNET_DEXES.map(d => d.id)).toEqual([
+      'pancakeswap-v2',
+      'biswap-v2',
+      'apeswap-v2',
+      'sushiswap-bsc',
+      'pancakeswap-v1',
+      'babyswap-v2',
+      'babydogeswap',
+      'uniswap-v2-bsc',
+    ]);
+    for (const dex of [...MAINNET_DEXES, ...TESTNET_DEXES]) {
+      expect(isAddress(dex.router)).toBe(true);
+      expect(isAddress(dex.factory)).toBe(true);
+      expect(dex.router.toLowerCase()).not.toBe(dex.factory.toLowerCase());
+      expect(dex.website.startsWith('https://')).toBe(true);
+    }
+    expect(new Set(MAINNET_DEXES.map(d => d.id)).size).toBe(MAINNET_DEXES.length);
+    expect(new Set(MAINNET_DEXES.map(d => d.router.toLowerCase())).size).toBe(MAINNET_DEXES.length);
+    expect(new Set(MAINNET_DEXES.map(d => d.factory.toLowerCase())).size).toBe(MAINNET_DEXES.length);
+  });
+});
+
+describe('multi-hop swap routes', () => {
+  const { MAINNET_DEXES, dexesForChain } = require('../dexes') as typeof import('../dexes');
+  const {
+    getBestSwapQuote,
+    getSwapQuoteForDex,
+    getSwapQuotes,
+  } = require('../swap') as typeof import('../swap');
+
+  const TKA: Token = {
+    chainId: 56,
+    address: '0x3333333333333333333333333333333333333333',
+    symbol: 'TKA',
+    name: 'Token A',
+    decimals: 18,
+    color: '#fff',
+    curated: false,
+  };
+  const TKB: Token = {
+    chainId: 56,
+    address: '0x4444444444444444444444444444444444444444',
+    symbol: 'TKB',
+    name: 'Token B',
+    decimals: 18,
+    color: '#fff',
+    curated: false,
+  };
+  const WBNB = MAINNET.pancake.wbnb.toLowerCase();
+  const ZERO = '0x0000000000000000000000000000000000000000';
+  const E18 = 10n ** 18n;
+
+  interface RpcPair {
+    dex: DexConfig;
+    pair: string;
+    tokenA: string;
+    tokenB: string;
+    reserveA: bigint;
+    reserveB: bigint;
+  }
+
+  function routeRpc(
+    pairs: RpcPair[],
+    amounts: Record<string, bigint[]>,
+    allowance = 0n,
+  ): RpcClient {
+    const routerMap = new Map<string, DexConfig>();
+    for (const dex of [...MAINNET_DEXES, ...dexesForChain(97)]) {
+      routerMap.set(dex.router.toLowerCase(), dex);
+    }
+    const pairByAddress = new Map(pairs.map(p => [p.pair.toLowerCase(), p]));
+    const call = async (_method: string, params: any[]) => {
+      const to = String(params[0].to).toLowerCase();
+      const data = String(params[0].data);
+      const selector = data.slice(0, 10);
+      const routerDex = routerMap.get(to);
+      if (routerDex) {
+        if (selector === routerInterface.getFunction('factory')!.selector) {
+          return routerInterface.encodeFunctionResult('factory', [routerDex.factory]);
+        }
+        if (selector === routerInterface.getFunction('WETH')!.selector) {
+          return routerInterface.encodeFunctionResult('WETH', [MAINNET.pancake.wbnb]);
+        }
+        if (selector === routerInterface.getFunction('getAmountsOut')!.selector) {
+          const [, path] = routerInterface.decodeFunctionData('getAmountsOut', data);
+          const key = `${to}:${(path as string[]).map(p => p.toLowerCase()).join(',')}`;
+          const result = amounts[key];
+          if (!result) {
+            throw new Error(`no route configured for ${key}`);
+          }
+          return routerInterface.encodeFunctionResult('getAmountsOut', [result]);
+        }
+      }
+      if (selector === factoryInterface.getFunction('getPair')!.selector) {
+        const [a, b] = factoryInterface.decodeFunctionData('getPair', data);
+        const wanted = [String(a).toLowerCase(), String(b).toLowerCase()].sort().join(':');
+        const found = pairs.find(
+          p =>
+            p.dex.factory.toLowerCase() === to &&
+            [p.tokenA.toLowerCase(), p.tokenB.toLowerCase()].sort().join(':') === wanted,
+        );
+        return factoryInterface.encodeFunctionResult('getPair', [found?.pair ?? ZERO]);
+      }
+      const pair = pairByAddress.get(to);
+      if (pair) {
+        if (selector === pairInterface.getFunction('getReserves')!.selector) {
+          return pairInterface.encodeFunctionResult('getReserves', [pair.reserveA, pair.reserveB, 0]);
+        }
+        if (selector === pairInterface.getFunction('token0')!.selector) {
+          return pairInterface.encodeFunctionResult('token0', [pair.tokenA]);
+        }
+      }
+      if (selector === erc20Interface.getFunction('allowance')!.selector) {
+        return erc20Interface.encodeFunctionResult('allowance', [allowance]);
+      }
+      throw new Error(`unexpected eth_call to ${to} selector ${selector}`);
+    };
+    return {
+      async call(method: string, params: any[]) {
+        return call(method, params);
+      },
+      async batch(calls: any[]) {
+        return Promise.all(
+          calls.map(async c => {
+            try {
+              return { result: await call(c.method, c.params) };
+            } catch (e) {
+              return { error: { message: (e as Error).message } };
+            }
+          }),
+        );
+      },
+    } as unknown as RpcClient;
+  }
+
+  function buildRoutes() {
+    const [pancake, , , , , , babydoge] = dexesForChain(56);
+    const pairDirect = '0x0000000000000000000000000000000000000021';
+    const pairP1 = '0x0000000000000000000000000000000000000022';
+    const pairP2 = '0x0000000000000000000000000000000000000023';
+    const pairB1 = '0x0000000000000000000000000000000000000024';
+    const pairB2 = '0x0000000000000000000000000000000000000025';
+    const pairs: RpcPair[] = [
+      { dex: pancake, pair: pairDirect, tokenA: TKA.address, tokenB: TKB.address, reserveA: 10_000n * E18, reserveB: 10_000n * E18 },
+      { dex: pancake, pair: pairP1, tokenA: TKA.address, tokenB: WBNB, reserveA: 10_000n * E18, reserveB: 1_000n * E18 },
+      { dex: pancake, pair: pairP2, tokenA: WBNB, tokenB: TKB.address, reserveA: 1_000n * E18, reserveB: 10_000n * E18 },
+      { dex: babydoge, pair: pairB1, tokenA: TKA.address, tokenB: WBNB, reserveA: 50_000n * E18, reserveB: 2_000n * E18 },
+      { dex: babydoge, pair: pairB2, tokenA: WBNB, tokenB: TKB.address, reserveA: 2_000n * E18, reserveB: 50_000n * E18 },
+    ];
+    const key = (router: string, path: string[]) => `${router.toLowerCase()}:${path.map(p => p.toLowerCase()).join(',')}`;
+    const amounts: Record<string, bigint[]> = {
+      [key(pancake.router, [TKA.address, TKB.address])]: [100n * E18, 100n * E18],
+      [key(pancake.router, [TKA.address, WBNB, TKB.address])]: [100n * E18, 5n * E18, 150n * E18],
+      [key(babydoge.router, [TKA.address, WBNB, TKB.address])]: [100n * E18, 8n * E18, 200n * E18],
+    };
+    return { pairs, amounts, pairDirect, pairP1, pairP2, pairB1, pairB2, pancake, babydoge };
+  }
+
+  it('compares direct and 2-hop routes across DEXes and picks the highest output', async () => {
+    const { pairs, amounts, pairDirect, pairP1, pairP2, pairB1, pairB2, pancake, babydoge } = buildRoutes();
+    const rpc = routeRpc(pairs, amounts);
+    const params = {
+      rpc,
+      chain: MAINNET,
+      tokenIn: TKA,
+      tokenOut: TKB,
+      amountIn: 100n * E18,
+      owner: OWNER,
+      slippageBps: 50,
+    };
+    const quotes = await getSwapQuotes(params);
+    expect(quotes).toHaveLength(3);
+    expect(quotes.map(q => [q.dexId, q.hopCount, q.amountOut])).toEqual([
+      ['babydogeswap', 2, 200n * E18],
+      ['pancakeswap-v2', 2, 150n * E18],
+      ['pancakeswap-v2', 1, 100n * E18],
+    ]);
+
+    const best = quotes[0];
+    expect(best.router).toBe(babydoge.router);
+    expect(best.path).toEqual([TKA.address.toLowerCase(), WBNB, TKB.address.toLowerCase()]);
+    expect(best.pairs).toEqual([pairB1, pairB2]);
+    expect(best.pairAddress).toBe(pairB1);
+    expect(best.routeSymbols).toEqual(['TKA', 'WBNB', 'TKB']);
+    expect(best.hopCount).toBe(2);
+    expect(best.hopPriceImpactsBps).toHaveLength(2);
+    // Hop 1: 100 / (50,000 + 100) ≈ 0.1996%; hop 2: 8 / (2,000 + 8) ≈ 0.3984%.
+    expect(best.hopPriceImpactsBps).toEqual([19, 39]);
+    expect(best.priceImpactBps).toBe(58);
+    expect(best.minOut).toBe((200n * E18 * 9950n) / 10000n);
+    expect(best.needsApproval).toBe(true);
+    expect(best.dexName).toBe('BabyDogeSwap');
+
+    const direct = quotes[2];
+    expect(direct.path).toEqual([TKA.address.toLowerCase(), TKB.address.toLowerCase()]);
+    expect(direct.pairs).toEqual([pairDirect]);
+    expect(direct.hopCount).toBe(1);
+    expect(direct.priceImpactBps).toBe(99);
+
+    const twoHopPancake = quotes[1];
+    expect(twoHopPancake.path).toEqual([TKA.address.toLowerCase(), WBNB, TKB.address.toLowerCase()]);
+    expect(twoHopPancake.pairs).toEqual([pairP1, pairP2]);
+    expect(twoHopPancake.hopPriceImpactsBps).toEqual([99, 49]);
+    expect(twoHopPancake.priceImpactBps).toBe(148);
+
+    const bestOnly = await getBestSwapQuote(params);
+    expect(bestOnly.dexId).toBe('babydogeswap');
+    expect(bestOnly.hopCount).toBe(2);
+    expect(bestOnly.amountOut).toBe(200n * E18);
+
+    const locked = await getSwapQuoteForDex(
+      { ...params, routePath: twoHopPancake.path },
+      'pancakeswap-v2',
+    );
+    expect(locked.hopCount).toBe(2);
+    expect(locked.router).toBe(pancake.router);
+    expect(locked.pairs).toEqual([pairP1, pairP2]);
+    expect(locked.amountOut).toBe(150n * E18);
+    expect(locked.routeSymbols).toEqual(['TKA', 'WBNB', 'TKB']);
+  });
+
+  it('rejects a locked route when a hop pool is missing', async () => {
+    const { pairs, amounts, pancake } = buildRoutes();
+    const rpc = routeRpc(pairs, amounts);
+    await expect(
+      getSwapQuoteForDex(
+        {
+          rpc,
+          chain: MAINNET,
+          tokenIn: TKA,
+          tokenOut: TKB,
+          amountIn: 100n * E18,
+          owner: OWNER,
+          slippageBps: 50,
+          routePath: [TKA.address, '0x55d398326f99059fF775485246999027B3197955', TKB.address],
+        },
+        'pancakeswap-v2',
+      ),
+    ).rejects.toThrow(/No PancakeSwap V2 liquidity pool/);
+
+    // The direct-only API stays direct unless a multi-hop routePath is locked.
+    const directOnly = await getSwapQuote({
+      rpc,
+      chain: MAINNET,
+      tokenIn: TKA,
+      tokenOut: TKB,
+      amountIn: 100n * E18,
+      owner: OWNER,
+      slippageBps: 50,
+    });
+    expect(directOnly.hopCount).toBe(1);
+    expect(directOnly.router).toBe(pancake.router);
+    const lockedHop = await getSwapQuote({
+      rpc,
+      chain: MAINNET,
+      tokenIn: TKA,
+      tokenOut: TKB,
+      amountIn: 100n * E18,
+      owner: OWNER,
+      slippageBps: 50,
+      routePath: [TKA.address, WBNB, TKB.address],
+    });
+    expect(lockedHop.hopCount).toBe(2);
+    expect(lockedHop.path).toEqual([TKA.address, WBNB, TKB.address]);
+  });
+
+  it('encodes 2-hop swap calldata with the full router path', async () => {
+    const { pairs, amounts } = buildRoutes();
+    const rpc = routeRpc(pairs, amounts);
+    const quote = await getBestSwapQuote({
+      rpc,
+      chain: MAINNET,
+      tokenIn: TKA,
+      tokenOut: TKB,
+      amountIn: 100n * E18,
+      owner: OWNER,
+      slippageBps: 50,
+    });
+    const swap = buildSwapRequest(MAINNET, quote, OWNER, 1_800_000_000);
+    expect(swap.to).toBe(quote.router);
+    const parsed = routerInterface.parseTransaction({ data: swap.data });
+    expect(parsed?.name).toBe('swapExactTokensForTokens');
+    expect(parsed?.args[0]).toBe(quote.amountIn);
+    expect(parsed?.args[1]).toBe(quote.minOut);
+    expect((parsed?.args[2] as string[]).map(a => a.toLowerCase())).toEqual(quote.path);
+    expect((parsed?.args[2] as string[]).length).toBe(3);
+    const approval = buildApprovalRequest(MAINNET, TKA, quote.amountIn, quote.router);
+    const parsedApproval = erc20Interface.parseTransaction({ data: approval.data });
+    expect(parsedApproval?.args[0]).toBe(quote.router);
   });
 });

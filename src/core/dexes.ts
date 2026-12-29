@@ -52,6 +52,38 @@ export const MAINNET_DEXES: DexConfig[] = [
     factory: '0xc35DADB65012eC5796536bD9864eD8773aBc74C4',
     website: 'https://www.sushi.com',
   },
+  {
+    id: 'pancakeswap-v1',
+    name: 'PancakeSwap V1',
+    feeBps: 25,
+    router: '0x05fF2B0DB69458A0750badebc4f9e13aDd608C7F',
+    factory: '0xBCfCcbde45cE874adCB698cC183deBcF17952812',
+    website: 'https://pancakeswap.finance',
+  },
+  {
+    id: 'babyswap-v2',
+    name: 'BabySwap',
+    feeBps: 25,
+    router: '0x325E343f1dE602396E256B67eFd1F61C3A6B38Bd',
+    factory: '0x86407bEa2078ea5f5EB5A52B2caA963bC1F889Da',
+    website: 'https://babyswap.fi',
+  },
+  {
+    id: 'babydogeswap',
+    name: 'BabyDogeSwap',
+    feeBps: 25,
+    router: '0xC9a0F685F39d05D835c369036251ee3aEaaF3c47',
+    factory: '0x4693B62E5fc9c0a45F89D62e6300a03C85f43137',
+    website: 'https://babydogeswap.com',
+  },
+  {
+    id: 'uniswap-v2-bsc',
+    name: 'Uniswap V2 (BSC)',
+    feeBps: 30,
+    router: '0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24',
+    factory: '0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6',
+    website: 'https://uniswap.org',
+  },
 ];
 
 export const TESTNET_DEXES: DexConfig[] = [

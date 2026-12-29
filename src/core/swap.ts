@@ -84,6 +84,26 @@ export function wrappedAddress(chain: ChainConfig, token: Token): string {
   return token.native ? chain.pancake.wbnb : token.address.toLowerCase();
 }
 
+export interface SwapHub {
+  address: string;
+  symbol: string;
+}
+
+const MAINNET_ROUTE_HUBS: SwapHub[] = [
+  { address: '0x55d398326f99059fF775485246999027B3197955', symbol: 'USDT' },
+  { address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', symbol: 'USDC' },
+];
+
+/**
+ * Intermediate tokens considered when looking for 2-hop routes. WBNB (the
+ * wrapped native coin) is always included; mainnet also considers the deepest
+ * stablecoins. Extra pools are only used if they exist on the verified factory.
+ */
+export function swapHubsForChain(chain: ChainConfig): SwapHub[] {
+  const wbnb = { address: chain.pancake.wbnb, symbol: 'WBNB' };
+  return chain.chainId === 56 ? [wbnb, ...MAINNET_ROUTE_HUBS] : [wbnb];
+}
+
 export interface SwapQuoteParams {
   rpc: RpcClient;
   chain: ChainConfig;
@@ -92,6 +112,8 @@ export interface SwapQuoteParams {
   amountIn: bigint;
   owner: string;
   slippageBps: number;
+  /** Lock a previously reviewed route path (2-token direct or 3-token 2-hop). */
+  routePath?: string[];
 }
 
 export interface SwapQuote {
@@ -101,10 +123,21 @@ export interface SwapQuote {
   /** Output before slippage protection (already net of the pool fee). */
   amountOut: bigint;
   minOut: bigint;
+  /**
+   * Combined price impact across every hop, in basis points
+   * (1 - Π(1 - hopImpact)), capped below 100% so it works with the same guards.
+   */
   priceImpactBps: number;
   reserveIn: bigint;
-  path: [string, string];
+  /** Full router path (2 addresses for a direct pair, 3 for a 2-hop route). */
+  path: string[];
+  /** Pair contracts for every hop, in path order. */
+  pairs: string[];
+  /** First (or only) pair contract; kept for display compatibility. */
   pairAddress: string;
+  routeSymbols: string[];
+  hopCount: number;
+  hopPriceImpactsBps: number[];
   needsApproval: boolean;
   allowance: bigint;
   slippageBps: number;
@@ -129,7 +162,16 @@ function validateSwapInputs(params: SwapQuoteParams): void {
   }
 }
 
-async function quoteOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<SwapQuote> {
+function impactFromHops(hopImpacts: number[]): number {
+  if (hopImpacts.length === 1) {
+    return hopImpacts[0];
+  }
+  const remaining = hopImpacts.reduce((acc, bps) => acc * (1 - bps / 10000), 1);
+  return Math.max(0, Math.min(9999, Math.round((1 - remaining) * 10000)));
+}
+
+/** Direct pair quote on one DEX (keeps the original compact RPC call sequence). */
+async function quoteDirectOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<SwapQuote> {
   const { rpc, chain, tokenIn, tokenOut, amountIn, owner, slippageBps } = params;
   validateSwapInputs(params);
 
@@ -246,7 +288,11 @@ async function quoteOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<Swap
     priceImpactBps: impact,
     reserveIn,
     path: [pathIn, pathOut],
+    pairs: [pairAddress],
     pairAddress,
+    routeSymbols: [tokenIn.symbol, tokenOut.symbol],
+    hopCount: 1,
+    hopPriceImpactsBps: [impact],
     needsApproval: !tokenIn.native && allowance < amountIn,
     allowance,
     slippageBps,
@@ -258,27 +304,379 @@ async function quoteOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<Swap
   };
 }
 
-/**
- * Fetch a direct-pair quote from the primary PancakeSwap V2 router (read-only
- * RPC calls). Kept as the single-source API; `getBestSwapQuote` compares all
- * verified sources.
- */
-export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> {
-  return quoteOnDex(params, pancakeDex(params.chain.chainId));
+function decodePairResult(result: string | undefined): string | null {
+  if (!result) {
+    return null;
+  }
+  try {
+    const [pair] = factoryInterface.decodeFunctionResult('getPair', result);
+    if (typeof pair !== 'string' || pair.toLowerCase() === '0x0000000000000000000000000000000000000000') {
+      return null;
+    }
+    return pair;
+  } catch {
+    return null;
+  }
 }
 
-/** Quote a direct pair on one specific DEX source (used to lock an execution route). */
+async function fetchRoutePairs(
+  rpc: RpcClient,
+  chain: ChainConfig,
+  dex: DexConfig,
+  path: string[],
+): Promise<string[]> {
+  const calls = [];
+  for (let i = 0; i < path.length - 1; i++) {
+    calls.push({
+      method: 'eth_call',
+      params: [
+        {
+          to: dex.factory,
+          data: factoryInterface.encodeFunctionData('getPair', [path[i], path[i + 1]]),
+        },
+        'latest',
+      ],
+    });
+  }
+  const results = await rpc.batch(calls);
+  const pairs: string[] = [];
+  for (const result of results) {
+    if (result?.error) {
+      throw new SwapUnavailableError(`Unable to read ${dex.name} pool addresses right now.`);
+    }
+    const pair = decodePairResult(result?.result);
+    if (!pair) {
+      throw new SwapUnavailableError(
+        `No ${dex.name} liquidity pool exists for this route on ${chain.shortName}.`,
+      );
+    }
+    pairs.push(pair);
+  }
+  return pairs;
+}
+
+/** Quote a 3-token, 2-hop route on one verified DEX. */
+async function quoteTwoHopOnDex(
+  params: SwapQuoteParams,
+  dex: DexConfig,
+  path: string[],
+  routeSymbols: string[],
+  prefetchedPairs?: string[],
+): Promise<SwapQuote> {
+  const { rpc, chain, tokenIn, tokenOut, amountIn, owner, slippageBps } = params;
+  validateSwapInputs(params);
+  if (path.length !== 3) {
+    throw new SwapUnavailableError('Unsupported swap route.');
+  }
+  await verifyDexRouter(rpc, chain, dex);
+  const pairs = prefetchedPairs ?? (await fetchRoutePairs(rpc, chain, dex, path));
+  if (pairs.length !== 2) {
+    throw new SwapUnavailableError(`Incomplete ${dex.name} route.`);
+  }
+
+  const calls = [
+    {
+      method: 'eth_call',
+      params: [
+        {
+          to: dex.router,
+          data: routerInterface.encodeFunctionData('getAmountsOut', [amountIn, path]),
+        },
+        'latest',
+      ],
+    },
+    {
+      method: 'eth_call',
+      params: [{ to: pairs[0], data: pairInterface.encodeFunctionData('getReserves') }, 'latest'],
+    },
+    {
+      method: 'eth_call',
+      params: [{ to: pairs[0], data: pairInterface.encodeFunctionData('token0') }, 'latest'],
+    },
+    {
+      method: 'eth_call',
+      params: [{ to: pairs[1], data: pairInterface.encodeFunctionData('getReserves') }, 'latest'],
+    },
+    {
+      method: 'eth_call',
+      params: [{ to: pairs[1], data: pairInterface.encodeFunctionData('token0') }, 'latest'],
+    },
+  ];
+  if (!tokenIn.native) {
+    calls.push({
+      method: 'eth_call',
+      params: [
+        {
+          to: tokenIn.address,
+          data: erc20Interface.encodeFunctionData('allowance', [owner, dex.router]),
+        },
+        'latest',
+      ],
+    });
+  }
+  const results = await rpc.batch(calls);
+  for (let i = 0; i < 5; i++) {
+    if (results[i]?.error) {
+      throw new SwapUnavailableError(`Unable to fetch a ${dex.name} route quote right now.`);
+    }
+  }
+
+  let amounts: bigint[];
+  try {
+    const decoded = routerInterface.decodeFunctionResult('getAmountsOut', results[0].result);
+    amounts = (decoded[0] as bigint[]).map(a => BigInt(a));
+  } catch {
+    throw new SwapUnavailableError(`Unexpected quote response from ${dex.name}.`);
+  }
+  if (amounts.length < 3) {
+    throw new SwapUnavailableError(`Unexpected quote response from ${dex.name}.`);
+  }
+  const amountOut = amounts[2];
+  if (amountOut <= 0n) {
+    throw new SwapUnavailableError(`${dex.name} route has no output liquidity for this trade.`);
+  }
+
+  const hopImpacts: number[] = [];
+  const reservesIn: bigint[] = [];
+  for (let hop = 0; hop < 2; hop++) {
+    const reserveResult = results[1 + hop * 2];
+    const token0Result = results[2 + hop * 2];
+    let reserve0: bigint;
+    let reserve1: bigint;
+    let token0: string;
+    try {
+      const reserves = pairInterface.decodeFunctionResult('getReserves', reserveResult.result);
+      reserve0 = BigInt(reserves[0]);
+      reserve1 = BigInt(reserves[1]);
+      [token0] = pairInterface.decodeFunctionResult('token0', token0Result.result);
+    } catch {
+      throw new SwapUnavailableError(`Unexpected pool response from ${dex.name}.`);
+    }
+    const hopPathIn = path[hop];
+    const reserveIn = token0.toLowerCase() === hopPathIn.toLowerCase() ? reserve0 : reserve1;
+    const impact = priceImpactBps(amounts[hop], reserveIn);
+    if (impact == null) {
+      throw new SwapUnavailableError(`${dex.name} route has no liquidity for this trade.`);
+    }
+    reservesIn.push(reserveIn);
+    hopImpacts.push(impact);
+  }
+  const combinedImpact = impactFromHops(hopImpacts);
+
+  let allowance = 0n;
+  if (!tokenIn.native) {
+    if (results[5]?.error) {
+      throw new SwapUnavailableError('Unable to read token allowance right now.');
+    }
+    try {
+      const [value] = erc20Interface.decodeFunctionResult('allowance', results[5].result);
+      allowance = BigInt(value);
+    } catch {
+      throw new SwapUnavailableError('Unexpected allowance response from the token contract.');
+    }
+  }
+
+  return {
+    tokenIn,
+    tokenOut,
+    amountIn,
+    amountOut,
+    minOut: minOutAfterSlippage(amountOut, slippageBps),
+    priceImpactBps: combinedImpact,
+    reserveIn: reservesIn[0],
+    path: [...path],
+    pairs: [...pairs],
+    pairAddress: pairs[0],
+    routeSymbols,
+    hopCount: 2,
+    hopPriceImpactsBps: hopImpacts,
+    needsApproval: !tokenIn.native && allowance < amountIn,
+    allowance,
+    slippageBps,
+    protocolFeeBps: dex.feeBps,
+    quotedAt: Date.now(),
+    router: dex.router,
+    dexId: dex.id,
+    dexName: dex.name,
+  };
+}
+
+/** Discover and quote 2-hop routes (`in → hub → out`) on one verified DEX. */
+async function quoteHopsOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<SwapQuote[]> {
+  const { rpc, chain, tokenIn, tokenOut } = params;
+  validateSwapInputs(params);
+  const pathIn = wrappedAddress(chain, tokenIn);
+  const pathOut = wrappedAddress(chain, tokenOut);
+  if (pathIn.toLowerCase() === pathOut.toLowerCase()) {
+    return [];
+  }
+  const hubs = swapHubsForChain(chain).filter(
+    hub =>
+      hub.address.toLowerCase() !== pathIn.toLowerCase() &&
+      hub.address.toLowerCase() !== pathOut.toLowerCase(),
+  );
+  if (!hubs.length) {
+    return [];
+  }
+  await verifyDexRouter(rpc, chain, dex);
+
+  const calls = [];
+  for (const hub of hubs) {
+    calls.push(
+      {
+        method: 'eth_call',
+        params: [
+          {
+            to: dex.factory,
+            data: factoryInterface.encodeFunctionData('getPair', [pathIn, hub.address]),
+          },
+          'latest',
+        ],
+      },
+      {
+        method: 'eth_call',
+        params: [
+          {
+            to: dex.factory,
+            data: factoryInterface.encodeFunctionData('getPair', [hub.address, pathOut]),
+          },
+          'latest',
+        ],
+      },
+    );
+  }
+  const pairResults = await rpc.batch(calls);
+  const candidates: Array<{ hub: SwapHub; path: string[]; pairs: string[] }> = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < hubs.length; i++) {
+    const first = pairResults[i * 2];
+    const second = pairResults[i * 2 + 1];
+    if (first?.error || second?.error) {
+      continue;
+    }
+    const pairA = decodePairResult(first?.result);
+    const pairB = decodePairResult(second?.result);
+    if (!pairA || !pairB || pairA.toLowerCase() === pairB.toLowerCase()) {
+      continue;
+    }
+    const path = [pathIn, hubs[i].address, pathOut];
+    const key = path.join(':').toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    candidates.push({ hub: hubs[i], path, pairs: [pairA, pairB] });
+  }
+  if (!candidates.length) {
+    return [];
+  }
+  const settled = await Promise.allSettled(
+    candidates.map(candidate =>
+      quoteTwoHopOnDex(
+        params,
+        dex,
+        candidate.path,
+        [tokenIn.symbol, candidate.hub.symbol, tokenOut.symbol],
+        candidate.pairs,
+      ),
+    ),
+  );
+  return settled
+    .filter((r): r is PromiseFulfilledResult<SwapQuote> => r.status === 'fulfilled')
+    .map(r => r.value)
+    .filter(q => q.amountOut > 0n);
+}
+
+async function quoteLockedRouteOnDex(
+  params: SwapQuoteParams,
+  dex: DexConfig,
+  routePath: string[],
+): Promise<SwapQuote> {
+  const { rpc, chain, tokenIn, tokenOut } = params;
+  validateSwapInputs(params);
+  const pathIn = wrappedAddress(chain, tokenIn).toLowerCase();
+  const pathOut = wrappedAddress(chain, tokenOut).toLowerCase();
+  const path = routePath.map(a => a.toLowerCase());
+  if (path[0] !== pathIn || path[path.length - 1] !== pathOut) {
+    throw new SwapUnavailableError('The selected swap route does not match the token pair.');
+  }
+  if (path.length === 2) {
+    return quoteDirectOnDex(params, dex);
+  }
+  if (path.length !== 3) {
+    throw new SwapUnavailableError('Unsupported swap route.');
+  }
+  const hub = swapHubsForChain(chain).find(h => h.address.toLowerCase() === path[1]);
+  const hubSymbol = hub?.symbol ?? 'HUB';
+  const pairs = await fetchRoutePairs(rpc, chain, dex, path);
+  return quoteTwoHopOnDex(params, dex, path, [tokenIn.symbol, hubSymbol, tokenOut.symbol], pairs);
+}
+
+/** Direct quote plus every 2-hop route on one verified DEX (or one locked route). */
+async function quoteRoutesOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<SwapQuote[]> {
+  if (params.routePath?.length) {
+    return [await quoteLockedRouteOnDex(params, dex, params.routePath)];
+  }
+  const [directRes, hopsRes] = await Promise.allSettled([
+    quoteDirectOnDex(params, dex),
+    quoteHopsOnDex(params, dex),
+  ]);
+  const quotes: SwapQuote[] = [];
+  let directError: unknown = null;
+  if (directRes.status === 'fulfilled') {
+    quotes.push(directRes.value);
+  } else {
+    directError = directRes.reason;
+  }
+  if (hopsRes.status === 'fulfilled') {
+    quotes.push(...hopsRes.value);
+  }
+  if (!quotes.length) {
+    if (directError) {
+      throw directError;
+    }
+    throw hopsRes.status === 'rejected'
+      ? hopsRes.reason
+      : new SwapUnavailableError(`No ${dex.name} liquidity pool exists for this pair.`);
+  }
+  return quotes;
+}
+
+/**
+ * Fetch a direct-pair quote from the primary PancakeSwap V2 router (read-only
+ * RPC calls). Kept as the single-source direct API; `getBestSwapQuote` compares
+ * all verified sources and routes.
+ */
+export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> {
+  const dex = pancakeDex(params.chain.chainId);
+  if (params.routePath?.length && params.routePath.length > 2) {
+    return quoteLockedRouteOnDex(params, dex, params.routePath);
+  }
+  return quoteDirectOnDex(params, dex);
+}
+
+/** Quote one specific DEX source (best direct/2-hop route, or a locked route). */
 export async function getSwapQuoteForDex(params: SwapQuoteParams, dexId: string): Promise<SwapQuote> {
   const dex = dexById(params.chain.chainId, dexId);
   if (!dex) {
     throw new SwapUnavailableError('That swap source is not available on the selected network.');
   }
-  return quoteOnDex(params, dex);
+  const quotes = await quoteRoutesOnDex(params, dex);
+  if (params.routePath?.length) {
+    return quotes[0];
+  }
+  quotes.sort((a, b) => {
+    if (a.amountOut === b.amountOut) {
+      return a.hopCount - b.hopCount;
+    }
+    return a.amountOut > b.amountOut ? -1 : 1;
+  });
+  return quotes[0];
 }
 
 /**
- * Compare direct-pair quotes across every verified DEX source available on the
- * selected chain. Returns all successful quotes sorted by highest output.
+ * Compare direct and 2-hop routes across every verified DEX source available on
+ * the selected chain. Returns all successful quotes sorted by highest output.
  * Sources that fail verification or have no pool are skipped. Any non-zero
  * liquidity is considered (price-impact guards still run in the UI/execution
  * layer). Throws if no source can quote the pair.
@@ -286,10 +684,10 @@ export async function getSwapQuoteForDex(params: SwapQuoteParams, dexId: string)
 export async function getSwapQuotes(params: SwapQuoteParams): Promise<SwapQuote[]> {
   validateSwapInputs(params);
   const sources = dexesForChain(params.chain.chainId);
-  const settled = await Promise.allSettled(sources.map(dex => quoteOnDex(params, dex)));
+  const settled = await Promise.allSettled(sources.map(dex => quoteRoutesOnDex(params, dex)));
   const quotes = settled
-    .filter((r): r is PromiseFulfilledResult<SwapQuote> => r.status === 'fulfilled')
-    .map(r => r.value)
+    .filter((r): r is PromiseFulfilledResult<SwapQuote[]> => r.status === 'fulfilled')
+    .flatMap(r => r.value)
     .filter(q => q.amountOut > 0n);
   if (!quotes.length) {
     const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
@@ -309,15 +707,19 @@ export async function getSwapQuotes(params: SwapQuoteParams): Promise<SwapQuote[
   }
   quotes.sort((a, b) => {
     if (a.amountOut === b.amountOut) {
-      // Prefer the configured source order on ties (PancakeSwap first).
-      return sources.findIndex(s => s.id === a.dexId) - sources.findIndex(s => s.id === b.dexId);
+      const dexOrder =
+        sources.findIndex(s => s.id === a.dexId) - sources.findIndex(s => s.id === b.dexId);
+      if (dexOrder !== 0) {
+        return dexOrder;
+      }
+      return a.hopCount - b.hopCount;
     }
     return a.amountOut > b.amountOut ? -1 : 1;
   });
   return quotes;
 }
 
-/** Highest-output direct-pair quote across every verified DEX source. */
+/** Highest-output quote across every verified DEX source and route. */
 export async function getBestSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> {
   const quotes = await getSwapQuotes(params);
   return quotes[0];

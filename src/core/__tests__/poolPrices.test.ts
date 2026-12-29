@@ -32,6 +32,8 @@ const OTHER: Token = {
 };
 const WBNB = MAINNET.pancake.wbnb.toLowerCase();
 const USDT = '0x55d398326f99059ff775485246999027b3197955';
+const BUSD = '0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56';
+const CAKE = '0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82';
 const E18 = 10n ** 18n;
 
 interface PoolDef {
@@ -207,7 +209,107 @@ describe('fetchOnChainPrices', () => {
       externalPrices: {},
     });
     expect(prices[`56:${TOKEN.address}`].priceUsd).toBeCloseTo(5, 9); // 0.01 BNB × $500
-    expect(prices[`56:${TOKEN.address}`].anchorSource).toBe('onchain');
+    // The terminal source of the route is the $1 stable peg used to price WBNB.
+    expect(prices[`56:${TOKEN.address}`].anchorSource).toBe('stable-1usd');
+  });
+
+  it('keeps extraordinarily tiny positive prices instead of treating them as zero', async () => {
+    // 1,000,000,000 TKN vs 1 wei of WBNB → 1e-27 BNB per TKN → 6e-25 USD at $600/BNB.
+    const rpc = fakeRpc([pool(0, '5', 1_000_000_000n * E18, 1n)]);
+    const prices = await fetchOnChainPrices({
+      rpc,
+      chain: MAINNET,
+      tokens: [TOKEN],
+      externalPrices: { '56:native': 600 },
+    });
+    const record = prices[`56:${TOKEN.address}`];
+    expect(record).toBeDefined();
+    expect(record.priceUsd).toBeGreaterThan(0);
+    expect(record.priceUsd).toBeCloseTo(6e-25, 30);
+    expect(record.lowLiquidity).toBe(true);
+    expect(record.hopCount).toBe(1);
+    expect(record.routeSymbols).toEqual(['TKN', 'WBNB']);
+  });
+
+  it('prices a token through a 2-hop route when only an intermediate pool exists', async () => {
+    const tokenCake: PoolDef = {
+      factory: dexesForChain(56)[0].factory,
+      tokenA: TOKEN.address,
+      tokenB: CAKE,
+      pair: '0x0000000000000000000000000000000000000006',
+      token0: TOKEN.address,
+      token1: CAKE,
+      reserve0: 10_000n * E18, // 10,000 TKN
+      reserve1: 100n * E18, // 100 CAKE → 1 TKN = 0.01 CAKE
+    };
+    const cakeWbnb: PoolDef = {
+      factory: dexesForChain(56)[0].factory,
+      tokenA: CAKE,
+      tokenB: WBNB,
+      pair: '0x0000000000000000000000000000000000000007',
+      token0: CAKE,
+      token1: WBNB,
+      reserve0: 1_000n * E18, // 1,000 CAKE
+      reserve1: 2n * E18, // 2 WBNB → 1 CAKE = 0.002 BNB = $1.20
+    };
+    const rpc = fakeRpc([tokenCake, cakeWbnb]);
+    const prices = await fetchOnChainPrices({
+      rpc,
+      chain: MAINNET,
+      tokens: [TOKEN],
+      externalPrices: { '56:native': 600 },
+    });
+    const record = prices[`56:${TOKEN.address}`];
+    expect(record).toBeDefined();
+    expect(record.priceUsd).toBeCloseTo(0.012, 9); // 0.01 CAKE × $1.20
+    expect(record.hopCount).toBe(2);
+    expect(record.routeSymbols).toEqual(['TKN', 'CAKE', 'WBNB']);
+    expect(record.anchorSymbol).toBe('CAKE');
+    expect(record.anchorSource).toBe('market');
+    expect(record.poolAddress).toBe(tokenCake.pair);
+    expect(record.liquidityUsd).toBeCloseTo(10_000 * 0.012 + 100 * 1.2, 6);
+  });
+
+  it('prices multi-hop routes through a tracked token anchored to BUSD', async () => {
+    const otherBusd: PoolDef = {
+      factory: dexesForChain(56)[2].factory, // ApeSwap
+      tokenA: OTHER.address,
+      tokenB: BUSD,
+      pair: '0x0000000000000000000000000000000000000008',
+      token0: BUSD,
+      token1: OTHER.address,
+      reserve0: 2_000n * E18,
+      reserve1: 4n * E18, // 1 OTH = 500 BUSD
+    };
+    const tokenOther: PoolDef = {
+      factory: dexesForChain(56)[1].factory, // BiSwap
+      tokenA: TOKEN.address,
+      tokenB: OTHER.address,
+      pair: '0x0000000000000000000000000000000000000009',
+      token0: TOKEN.address,
+      token1: OTHER.address,
+      reserve0: 100n * E18,
+      reserve1: 2n * E18, // 1 TKN = 0.02 OTH = $10
+    };
+    const rpc = fakeRpc([otherBusd, tokenOther]);
+    const prices = await fetchOnChainPrices({
+      rpc,
+      chain: MAINNET,
+      tokens: [TOKEN, OTHER],
+      externalPrices: {},
+    });
+    const tkn = prices[`56:${TOKEN.address}`];
+    expect(tkn).toBeDefined();
+    expect(tkn.priceUsd).toBeCloseTo(10, 9);
+    expect(tkn.hopCount).toBe(2);
+    expect(tkn.routeSymbols).toEqual(['TKN', 'OTH', 'BUSD']);
+    expect(tkn.anchorSource).toBe('stable-1usd');
+    expect(tkn.dexId).toBe('biswap-v2');
+    const oth = prices[`56:${OTHER.address}`];
+    expect(oth.priceUsd).toBeCloseTo(500, 9);
+    expect(oth.hopCount).toBe(1);
+    expect(oth.anchorSymbol).toBe('BUSD');
+    expect(oth.anchorSource).toBe('stable-1usd');
   });
 
   it('returns an empty map when the RPC batch fails', async () => {

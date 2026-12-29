@@ -204,19 +204,70 @@ export function formatFiat(value: number | null, currency: Currency): string {
   return `${negative ? '-' : ''}${currency.symbol}${groupThousands(whole)}.${frac}`;
 }
 
-/** Format a fiat price for a single token (more precision for sub-dollar assets). */
+function trimExponential(value: number, digits = 3): string {
+  const [mantissa, exponent] = value.toExponential(digits).split('e');
+  const trimmed = mantissa.replace(/0+$/, '').replace(/\.$/, '');
+  return `${trimmed}e${exponent}`;
+}
+
+function formatSubUnit(abs: number, currency: Currency): string {
+  const sign = abs < 0 ? '-' : '';
+  const magnitude = Math.abs(abs);
+  if (magnitude === 0) {
+    return `${currency.symbol}0.00`;
+  }
+  // Sub-unit values: show up to 4 significant digits. Below 1e-8 fixed notation
+  // would round to zero, so switch to scientific notation and keep every digit.
+  if (magnitude < 1e-8) {
+    return `${sign}${currency.symbol}${trimExponential(magnitude, 3)}`;
+  }
+  const digits = Math.min(12, Math.max(2, Math.ceil(-Math.log10(magnitude)) + 3));
+  const body = magnitude.toFixed(digits).replace(/0+$/, '').replace(/\.$/, '');
+  return `${sign}${currency.symbol}${body}`;
+}
+
+/** Format a fiat price for a single token (more precision for sub-dollar and tiny assets). */
 export function formatPrice(usd: number | null | undefined, currency: Currency, rate: number | null | undefined): string {
   const value = convertFiat(usd, rate);
   if (value == null) {
     return '—';
   }
-  if (value >= 1) {
+  if (Math.abs(value) >= 1) {
     return formatFiat(value, currency);
   }
-  // Sub-unit prices: show up to 4 significant digits.
-  const abs = Math.abs(value);
-  const digits = Math.min(8, Math.max(2, Math.ceil(-Math.log10(abs)) + 3));
-  return `${currency.symbol}${abs.toFixed(digits).replace(/0+$/, '').replace(/\.$/, '')}`;
+  return formatSubUnit(value, currency);
+}
+
+/**
+ * Format a fiat amount, keeping meaningful digits for tiny positive values
+ * instead of collapsing everything below one cent to "<$0.01".
+ */
+export function formatFiatPrecise(value: number | null, currency: Currency): string {
+  if (value == null || !Number.isFinite(value)) {
+    return '—';
+  }
+  if (Math.abs(value) >= 0.01) {
+    return formatFiat(value, currency);
+  }
+  return formatSubUnit(value, currency);
+}
+
+/**
+ * Parse a user-typed decimal-places setting. Accepts only whole numbers from
+ * 0 up to `maxDecimals`; anything else returns null so callers can show a
+ * validation message instead of silently clamping a typo.
+ */
+export function parseDecimalPrecision(input: string, maxDecimals: number): number | null {
+  const trimmed = (input ?? '').trim();
+  if (!/^\d{1,3}$/.test(trimmed)) {
+    return null;
+  }
+  const value = Number.parseInt(trimmed, 10);
+  const max = Math.max(0, Math.min(255, Math.floor(Number.isFinite(maxDecimals) ? maxDecimals : 0)));
+  if (!Number.isInteger(value) || value < 0 || value > max) {
+    return null;
+  }
+  return value;
 }
 
 export function bpsToPercent(bps: number): string {

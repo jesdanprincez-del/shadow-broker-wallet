@@ -128,6 +128,29 @@ export function cleanLogoUrls(raw: unknown): Record<string, string> {
   return out;
 }
 
+export function cleanPrecisionOverrides(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  let count = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 500) {
+      break;
+    }
+    if (typeof key !== 'string' || !/^\d+:(native|0x[0-9a-f]{40})$/i.test(key)) {
+      continue;
+    }
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 255) {
+      continue;
+    }
+    const normalizedKey = `${key.split(':')[0]}:${key.slice(key.indexOf(':') + 1).toLowerCase()}`;
+    out[normalizedKey] = value;
+    count += 1;
+  }
+  return out;
+}
+
 export function cleanDismissedIncoming(raw: unknown): Record<string, boolean> {
   const out: Record<string, boolean> = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -162,14 +185,14 @@ export function normalizeSettings(raw: Partial<AppSettings> | null | undefined):
     merged.defaultPrecision != null &&
     (!Number.isInteger(merged.defaultPrecision) ||
       merged.defaultPrecision < 0 ||
-      merged.defaultPrecision > 18)
+      merged.defaultPrecision > 255)
   ) {
     merged.defaultPrecision = null;
   }
   if (!Number.isInteger(merged.slippageBps) || merged.slippageBps < 1 || merged.slippageBps > 5000) {
     merged.slippageBps = 50;
   }
-  merged.precisionOverrides = merged.precisionOverrides ?? {};
+  merged.precisionOverrides = cleanPrecisionOverrides(merged.precisionOverrides);
   merged.hidden = merged.hidden ?? {};
   merged.favorites = merged.favorites ?? {};
   merged.customTokens = merged.customTokens ?? {};

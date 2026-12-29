@@ -3,11 +3,13 @@ import {
   clampPrecision,
   convertFiat,
   formatFiat,
+  formatFiatPrecise,
   formatGwei,
   formatPrice,
   formatTokenAmount,
   getCurrency,
   minOutAfterSlippage,
+  parseDecimalPrecision,
   parseTokenAmount,
   priceImpactBps,
   rawToDecimalString,
@@ -124,6 +126,40 @@ describe('fiat and swap math', () => {
     expect(formatPrice(0.0523, getCurrency('USD'), 1)).toBe('$0.0523');
     expect(formatPrice(650, getCurrency('EUR'), 0.5)).toBe('€325.00');
     expect(formatPrice(650, getCurrency('EUR'), null)).toBe('—');
+  });
+
+  it('keeps tiny positive prices visible instead of rounding them to zero', () => {
+    const usd = getCurrency('USD');
+    expect(formatPrice(0.00000001, usd, 1)).toBe('$0.00000001');
+    expect(formatPrice(1e-9, usd, 1)).toBe('$1e-9');
+    expect(formatPrice(1.234e-18, usd, 1)).toBe('$1.234e-18');
+    expect(formatPrice(6e-25, usd, 1)).toBe('$6e-25');
+    expect(formatPrice(1e-300, usd, 1)).toBe('$1e-300');
+    expect(formatPrice(0, usd, 1)).toBe('$0.00');
+    expect(formatPrice(-1e-9, usd, 1)).toBe('-$1e-9');
+  });
+
+  it('formats tiny fiat values precisely when requested', () => {
+    const usd = getCurrency('USD');
+    expect(formatFiat(0.001, usd)).toBe('<$0.01');
+    expect(formatFiatPrecise(0.001, usd)).toBe('$0.001');
+    expect(formatFiatPrecise(0.0000000123, usd)).toBe('$0.0000000123');
+    expect(formatFiatPrecise(1e-18, usd)).toBe('$1e-18');
+    expect(formatFiatPrecise(12.5, usd)).toBe('$12.50');
+    expect(formatFiatPrecise(null, usd)).toBe('—');
+  });
+
+  it('parses custom decimal precision inputs strictly', () => {
+    expect(parseDecimalPrecision('0', 18)).toBe(0);
+    expect(parseDecimalPrecision('12', 18)).toBe(12);
+    expect(parseDecimalPrecision(' 18 ', 18)).toBe(18);
+    expect(parseDecimalPrecision('255', 255)).toBe(255);
+    expect(parseDecimalPrecision('19', 18)).toBeNull();
+    expect(parseDecimalPrecision('-1', 18)).toBeNull();
+    expect(parseDecimalPrecision('1.5', 18)).toBeNull();
+    expect(parseDecimalPrecision('abc', 18)).toBeNull();
+    expect(parseDecimalPrecision('', 18)).toBeNull();
+    expect(parseDecimalPrecision('1000', 255)).toBeNull();
   });
 
   it('minOutAfterSlippage always rounds in the protocol’s favour', () => {

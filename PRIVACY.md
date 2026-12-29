@@ -10,7 +10,7 @@ owned by this project, and without analytics.
 | Encrypted vault (recovery phrase if any, imported private keys, account labels, wallet name, active account) | App-private storage, AES-256-GCM | Restores your wallet when you unlock |
 | Vault metadata (unlock mode, KDF salt, wrapped data key) | App-private storage | Unlock flow |
 | Data encryption key or PEPPER | Android Keystore (via `react-native-keychain`) | Device-authenticated unlock / PIN hardening |
-| Settings (network, currency, fiat estimates, on-chain pool prices toggle, theme, appearance, coin-logo loading and style, colour design, dashboard design, token preferences, display precision, favourites, dismissed incoming-token keys, private custom logo URLs) | App-private storage | Remember your preferences |
+| Settings (network, currency, fiat estimates, on-chain pool prices toggle, theme, appearance, coin-logo loading and style, colour design, dashboard design, token preferences, global and per-token display precision including custom decimal counts, favourites, dismissed incoming-token keys, private custom logo URLs) | App-private storage | Remember your preferences |
 | Public coin-logo URL cache (contract-address → logo URL map merged from public token lists; no wallet data) | App-private storage, refreshed every 24 h while automatic logos are on | Avoid refetching the token lists on every launch |
 | Local activity journal (transactions sent from this app: hash, chain, token, amount, timestamp, status, recipient) | App-private storage, per network | Activity tab and pending status |
 | Imported token list (chain, contract address, symbol, name, decimals) | App-private storage | Show custom tokens |
@@ -26,7 +26,8 @@ The app makes network requests only to:
 
 1. **Public BNB Smart Chain RPC endpoints** (listed in `src/core/chains.ts`) —
    to read balances, token metadata, contract state (`eth_call`), discover DEX
-   pools, scan recent `eth_getLogs` Transfer events addressed to your active
+   pools and multi-hop pricing routes on verified factories, quote swaps,
+   scan recent `eth_getLogs` Transfer events addressed to your active
    address, estimate gas, check chain ID and broadcast signed transactions. As
    with any internet request, these providers see your IP address and the
    addresses and contract calls you query. They never receive your recovery
@@ -100,4 +101,4 @@ information from anyone.
 ## Changes
 
 Any change to this policy will be published in this repository with the app
-release. This policy applies to app version 1.3.0.
+release. This policy applies to app version 1.4.0.

@@ -2,7 +2,7 @@ import { Interface, isAddress } from 'ethers';
 import type { ChainConfig } from './chains';
 import { dexesForChain, type DexConfig } from './dexes';
 import { factoryInterface } from './swap';
-import { normalizeReserve } from './poolPrices';
+import { MAINNET_STABLE_ANCHORS, normalizeReserve } from './poolPrices';
 import type { RpcClient, RpcCall } from './rpc';
 import { keyOf, type Token } from './tokens';
 
@@ -37,12 +37,6 @@ const MAX_BATCH = 200;
 const MAX_TOKENS = 80;
 const ZERO = '0x0000000000000000000000000000000000000000';
 
-const STABLES: Array<{ address: string; symbol: string }> = [
-  { address: '0x55d398326f99059fF775485246999027B3197955', symbol: 'USDT' },
-  { address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', symbol: 'USDC' },
-  { address: '0xc5f0f7b66764F6ec8C8Dff7BA683102295E16409', symbol: 'FDUSD' },
-];
-
 function anchorTokens(chain: ChainConfig, tokens: Token[]): Token[] {
   const out: Token[] = [];
   const seen = new Set<string>();
@@ -70,7 +64,7 @@ function anchorTokens(chain: ChainConfig, tokens: Token[]): Token[] {
     },
   );
   if (chain.chainId === 56) {
-    for (const stable of STABLES) {
+    for (const stable of MAINNET_STABLE_ANCHORS) {
       const known = tokens.find(t => !t.native && t.address.toLowerCase() === stable.address.toLowerCase());
       add(
         known ?? {

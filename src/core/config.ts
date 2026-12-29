@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.4.0';
 export const DEFAULT_WALLET_NAME = 'SHADOWLYNX WALLET';
 export const AUTO_LOCK_MS = 2 * 60 * 1000;
 export const BALANCE_POLL_MS = 20_000;
@@ -13,5 +13,5 @@ export function autoLockDelayMs(): number {
 }
 
 export const GITHUB_REPO_PLACEHOLDER = 'OWNER/REPO';
-export const RELEASE_TAG_PLACEHOLDER = 'v1.3.0';
+export const RELEASE_TAG_PLACEHOLDER = 'v1.4.0';
 export const RELEASE_ASSET_NAME = 'SHADOWLYNX-WALLET.apk';

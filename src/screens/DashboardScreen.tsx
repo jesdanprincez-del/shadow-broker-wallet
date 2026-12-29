@@ -26,7 +26,7 @@ import { Button, Note, Pill, SheetModal } from '../components/ui';
 import { IncomingReview } from '../components/IncomingReview';
 import { fonts, radius, type DashboardDesign, type ThemeColors } from '../theme';
 import { keyOf, type Token } from '../core/tokens';
-import { formatTokenAmount, formatFiat } from '../core/precision';
+import { formatTokenAmount, formatFiat, formatFiatPrecise } from '../core/precision';
 import { shortAddress } from '../core/validation';
 import { addressColor } from '../core/format';
 
@@ -219,7 +219,7 @@ export function DashboardScreen() {
               ? formatted === '—' || hideBalances
                 ? '—'
                 : fiat != null
-                  ? formatFiat(fiat, currency)
+                  ? formatFiatPrecise(fiat, currency)
                   : '—'
               : token.symbol}
           </Text>
@@ -377,7 +377,7 @@ export function DashboardScreen() {
               <Text style={[styles.heroSub, { color: colors.heroSubtext }]} testID="hero-native">
                 {nativeDisplay}
                 {data.fiatRate != null && !hideBalances && nativeBalance != null && nativeToken
-                  ? ` · ${data.usdValueOf(nativeToken) != null ? formatFiat(data.fiatValueOf(nativeToken), currency) : '—'}`
+                  ? ` · ${data.usdValueOf(nativeToken) != null ? formatFiatPrecise(data.fiatValueOf(nativeToken), currency) : '—'}`
                   : ''}
               </Text>
             ) : (
