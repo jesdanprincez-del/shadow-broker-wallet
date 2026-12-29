@@ -1,4 +1,4 @@
-# Security Model — SHADOWLYNX WALLET v1.2.0
+# Security Model — SHADOWLYNX WALLET v1.3.0
 
 This document describes how the wallet protects secrets, what it defends
 against, and where the limits are. It is written for users and reviewers. It is
@@ -14,7 +14,7 @@ not a substitute for an independent audit — none has been performed.
 | Keystore pepper (256-bit) | High (with PIN mode) | Android Keystore via `react-native-keychain` (`com.shadowbroker.wallet.pepper`) |
 | HD account private keys | Critical | Derived in memory from the mnemonic only when signing; never persisted |
 | Imported private keys | Critical | Inside the AES-256-GCM encrypted vault (schema v2); decrypted in memory only to sign or after re-authentication to reveal |
-| Account labels, settings, activity, private custom logo URLs | Low / privacy | AsyncStorage, plaintext (never secrets); custom logo URLs reveal only a chosen image host to that host |
+| Account labels, settings, activity, dismissed incoming-token keys, private custom logo URLs | Low / privacy | AsyncStorage, plaintext (never secrets); custom logo URLs reveal only a chosen image host to that host |
 | Signing keystore (release builds) | Critical for distribution | Outside the repo / GitHub Actions secrets only |
 
 ## 2. Generation and randomness
@@ -85,7 +85,7 @@ not a substitute for an independent audit — none has been performed.
    as `WRONG_PIN`. The PIN is never stored or compared directly.
 5. Changing the PIN re-wraps the same DEK; the vault ciphertext is not
    re-encrypted. Switching between modes also keeps the same vault and DEK.
-6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.2.0:
+6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.3.0:
    online guessing on the device is limited only by PBKDF2 cost and by the
    attacker needing the Keystore pepper (which on a non-compromised device
    cannot be extracted). This is a known limitation; see § 7.
@@ -129,13 +129,26 @@ Keychain entries.
   reports a different chain. The `chainId` field of the signed transaction comes
   from the selected network configuration, never from the node's response.
 - **Confirmation.** Send and swap show a preview (recipient, amount, gas price,
-  estimated gas, maximum fee, and for swaps price impact, minimum received,
-  slippage and protocol fee) and require an explicit confirm tap.
-- **Token approvals.** ERC-20 swaps approve exactly `amountIn` to the verified
-  PancakeSwap V2 router — never an unlimited allowance. The approval is a
-  separate, previewed and confirmed transaction.
-- **No fake results.** Balances, quotes, receipts and fiat values come only from
-  live reads; failures render error/unavailable states.
+  estimated gas, maximum fee, and for swaps source DEX, price impact, minimum
+  received, slippage and pool fee) and require an explicit confirm tap.
+- **Token approvals.** ERC-20 swaps approve exactly `amountIn` to the router of
+  the quote selected for execution — never an unlimited allowance. Every router
+  is verified on-chain (`factory()` and `WETH()`) before quoting, and the chosen
+  DEX is locked through the approval and swap refresh so the spender cannot
+  change after approval. The approval is a separate, previewed and confirmed
+  transaction.
+- **No fake results.** Balances, quotes, receipts and market prices come only
+  from live reads; failures render error/unavailable states. On-chain pool prices
+  are labelled with their source/pool and low-liquidity warnings, and shallow
+  (< $1,000) on-chain prices are excluded from the portfolio total.
+- **Sandbox is explicitly not a transaction.** The Sandbox Swap Lab runs entirely
+  in memory, imports no RPC/wallet module, performs no signing or broadcasting,
+  and marks every receipt `simulated: true` with `liquidityChecked: false` and
+  `realMarketData: false`. It cannot move funds or create an on-chain allowance.
+- **Unsolicited tokens are never auto-imported.** Incoming BEP-20 detection only
+  surfaces candidates in a review banner with a scam warning; adding a token
+  requires an explicit tap and dismissal is persisted locally. Token metadata is
+  read from the untrusted contract and only displayed after sanitization.
 
 ## 6. Network and external services
 
@@ -143,15 +156,32 @@ Keychain entries.
 - All endpoints use HTTPS. Cleartext HTTP is disabled in release builds
   (`usesCleartextTraffic=false`); the debug manifest allows it only for Metro.
 - No backend, no analytics, no crash reporting, no remote config.
-- Price data (mainnet only) comes from DefiLlama and open.er-api.com and is
-  display-only; it never feeds transaction math.
+- Price data (mainnet only) comes from DefiLlama and open.er-api.com, with an
+  on-chain DEX pool-reserve fallback for tokens lacking a market price, and is
+  display-only; it never feeds transaction math. Pool-derived prices are
+  manipulable by anyone who creates or trades in a pool, especially shallow
+  ones; the UI labels them, warns below $1,000 liquidity and excludes those from
+  the portfolio total.
+- **Explore is a link directory plus explicit queries.** DApp links are static
+  curated https URLs opened in the system browser; the app never injects a
+  provider, connects to a dApp or signs on its behalf. Third-party pool feeds
+  (GeckoTerminal, DexScreener) are requested only on an explicit user tap,
+  parsed defensively, never used to build transactions, and labelled as
+  third-party. Constructed outbound links are limited to https.
+- **Incoming scanning uses `eth_getLogs`.** Recent Transfer logs to the active
+  address are requested from the same public RPC providers used for balances.
+  Those providers already see the address; scanning adds no new party. Scans
+  are chunked with automatic range shrinking, capped in lookback/log count, and
+  failures never break balance loading.
 - **Coin logos are optional remote images.** BEP-20 has no standard on-chain
   logo function, so automatic logos are resolved by exact contract address from
-  the public PancakeSwap token list and Trust Wallet assets (never by symbol),
-  cached as a public URL map for 24 h, and rendered only when **Load real coin
-  logos** is on. Unavailable/failed images fall back to locally drawn monogram
-  badges. Logo bytes are decoded by Android's image pipeline; logo URLs are never
-  executed as scripts.
+  five public token lists (PancakeSwap, Trust Wallet, CoinGecko, ApeSwap,
+  SushiSwap — never by symbol), filtered to allowlisted https hosts, retried
+  once per transient failure, cached as a public URL map for 24 h with stale
+  fallback, and rendered only when **Load real coin logos** is on.
+  Unavailable/failed images fall back to locally drawn monogram badges. Logo
+  bytes are decoded by Android's image pipeline; logo URLs are never executed as
+  scripts.
 - **Custom logo URLs are device-local and https-only.** The URL validator rejects
   `http://`, `data:`, `javascript:`, credentials in the URL, whitespace/control
   characters and overlong strings; values are sanitized again when settings load.
@@ -177,7 +207,7 @@ Keychain entries.
 | Malware on a non-rooted device | App sandbox, `FLAG_SECURE`, Keystore-bound keys | Accessibility services / screen readers could observe an unlocked screen; overlay attacks |
 | Rooted / compromised device | None — the OS is untrusted | All bets off; Keystore may be bypassed |
 | Offline brute force of PIN after extracting app data | PBKDF2 150k + 256-bit Keystore pepper (must also be extracted) | On rooted devices or with a hardware extract, a 6-digit PIN (10^6 space) is weak; use device-auth mode or a strong device lock |
-| Online PIN brute force in the app UI | None in v1.2.0 (no rate limit) | Should be added; keep device-auth mode |
+| Online PIN brute force in the app UI | None in v1.3.0 (no rate limit) | Should be added; keep device-auth mode |
 | Malicious RPC node | Multi-endpoint failover, chain-ID check, on-chain swap verification, `minOut` | Censorship, stale balances, misleading fee estimates |
 | Phishing / address swap | EIP-55 checksum validation, confirmation sheet, QR parsing limited to addresses | User error / clipboard malware |
 | Supply-chain (npm dependency) | Pinned versions in `package-lock.json`, tests with mocked natives | 5 known npm audit advisories reported at build time; not yet triaged |
@@ -185,22 +215,30 @@ Keychain entries.
 | Recovery phrase / private key disclosure | Never logged or sent; reveal requires re-auth; screenshots blocked; imported keys live only in the encrypted vault | User copying a phrase or key into an insecure place, or losing an offline private-key backup |
 | Imported key pasted into the app | Validated locally, never logged, encrypted before leaving memory; field masked by default and cleared on close/success | Clipboard history or a compromised keyboard / OS can observe pasted secrets |
 | Malicious or misleading token logo / custom logo URL | Logos matched strictly by exact contract address, not symbol; custom URL validated as https-only, stored locally, optional, fallback to monogram; remote images treated as untrusted | A copycat token contract can still set its own name/symbol/logo appearance; verify contract addresses before interacting |
-| Logo-host tracking / IP disclosure | Automatic logo loading can be disabled (monogram fallback); no wallet data is sent in logo requests; custom URL is opt-in per token | Third-party hosts and custom-URL hosts still see IP and request path when loading |
+| Logo-host tracking / IP disclosure | Automatic logo loading can be disabled (monogram fallback); allowlisted image hosts only; no wallet data is sent in logo requests; custom URL is opt-in per token | Third-party hosts and custom-URL hosts still see IP and request path when loading |
+| Fake / manipulated on-chain price | On-chain prices labelled with DEX, pool, anchor and reserves; pools under $1,000 flagged and excluded from total; feature can be disabled | Anyone can create a shallow pool at an arbitrary ratio; a displayed price is not proof of value |
+| Unsolicited scam / dust token | Never auto-imported; identified contract and live balance shown in review banner with scam warning; Dismiss persists locally; metadata sanitized | User may still manually add or interact with a malicious token elsewhere; token contracts can lie about symbol/name |
+| Malicious or compromised token-list source | Exact contract-address matching; https-only validation; allowlisted image hosts; per-source isolation and retry; stale cache fallback | A compromised allowlisted host could serve altered images or track IPs; logos are cosmetic and never prove legitimacy |
+| Malicious third-party pool feed / dApp link | HTTPS-only constructed links, defensive parsing, no transaction building from feed data, external links require a tap; curated directory | External sites can still phish or change content; third-party feeds can be wrong, delayed or rate-limited |
 
-## 8. Out of scope for v1.2.0
+## 8. Out of scope for v1.3.0
 
 - iOS.
 - Secure enclave attestation / anti-tamper / root detection.
 - PIN attempt throttling and duress PINs.
-- Transaction simulation / malicious-contract warnings beyond verified PancakeSwap
-  V2 router calls.
-- Multisig, hardware wallets, WalletConnect.
+- Transaction simulation / malicious-contract warnings beyond verified V2 router
+  calls, price-impact limits and the unsolicited-token review banner.
+- Multisig, hardware wallets, WalletConnect / injected dApp browser.
+- Multi-hop routing / aggregators; real swaps with arbitrary custom outputs.
+- Full incoming transaction history or push notifications for incoming transfers.
 - Independent audit and reproducible builds.
 
 ## 9. Verification quick reference
 
-- Tests: `npm test -- --runInBand` (118 tests across 10 suites at v1.2.0;
-  mocks only, no network, public BIP-39 / private-key test vectors).
+- Tests: `npm test -- --runInBand` (154 tests across 15 suites at v1.3.0;
+  mocks only, no network, public BIP-39 / private-key test vectors). The new
+  on-chain pricing, incoming-scan, Explore and Sandbox paths have not been
+  runtime-tested on a physical Android device.
 - Type-check and lint: `npm run typecheck && npm run lint`.
 - Release signature: `apksigner verify --print-certs SHADOWLYNX-WALLET.apk`.
 - Keys touched by the app in Android Keystore:

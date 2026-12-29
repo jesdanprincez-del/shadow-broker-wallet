@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import type { Token } from '../core/tokens';
 import { resolveLogoCandidates } from '../core/logos';
@@ -98,6 +98,7 @@ export function TokenIcon({
   const { settings } = useSettings();
   const { registry } = useTokenLogos();
   const [failedIndex, setFailedIndex] = useState(0);
+  const attemptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hasAddress = typeof token.chainId === 'number' && typeof token.address === 'string' && token.address.length > 0;
   const tokenKey = hasAddress ? `${token.chainId}:${token.address!.toLowerCase()}` : '';
@@ -126,6 +127,22 @@ export function TokenIcon({
   }, [candidateKey]);
 
   const currentUrl = failedIndex < candidates.length ? candidates[failedIndex] : null;
+  // Bound each remote attempt so a stalled logo host cannot block the fallback chain.
+  useEffect(() => {
+    if (!currentUrl) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setFailedIndex(i => (i < candidates.length ? i + 1 : i));
+    }, 7000);
+    attemptTimer.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (attemptTimer.current === timer) {
+        attemptTimer.current = null;
+      }
+    };
+  }, [currentUrl, candidates.length]);
   const logoStyle = style ?? settings.logoStyle;
   const color = token.color || '#7C8DA6';
   const label = (token.symbol || '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || '?';
@@ -169,6 +186,13 @@ export function TokenIcon({
             style={{ width: innerSize, height: innerSize, borderRadius: innerRadius }}
             resizeMode="contain"
             onError={() => setFailedIndex(i => i + 1)}
+            onLoad={() => {
+              if (attemptTimer.current) {
+                clearTimeout(attemptTimer.current);
+                attemptTimer.current = null;
+              }
+            }}
+            fadeDuration={120}
             accessibilityIgnoresInvertColors
           />
         ) : (

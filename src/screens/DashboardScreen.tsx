@@ -22,7 +22,8 @@ import { LogoMark } from '../components/Logo';
 import { Icon, IconName } from '../components/Icon';
 import { TokenIcon } from '../components/TokenIcon';
 import { NetworkBadge, TestnetRibbon } from '../components/NetworkBadge';
-import { Button, Pill, SheetModal } from '../components/ui';
+import { Button, Note, Pill, SheetModal } from '../components/ui';
+import { IncomingReview } from '../components/IncomingReview';
 import { fonts, radius, type DashboardDesign, type ThemeColors } from '../theme';
 import { keyOf, type Token } from '../core/tokens';
 import { formatTokenAmount, formatFiat } from '../core/precision';
@@ -175,6 +176,7 @@ export function DashboardScreen() {
     const key = keyOf(token);
     const balance = data.balanceOf(token);
     const favorite = !!settings.favorites[key];
+    const info = data.priceInfoOf(token);
     const fiat = hideBalances ? null : data.fiatValueOf(token);
     const formatted =
       balance == null
@@ -194,12 +196,15 @@ export function DashboardScreen() {
       >
         <TokenIcon token={token} size={42} />
         <View style={{ flex: 1, marginLeft: 12 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: colors.text }} numberOfLines={1}>
               {token.symbol}
             </Text>
             {token.native ? <Pill label="NATIVE" tone="gold" /> : null}
             {!token.curated && !token.native ? <Pill label="IMPORTED" tone="info" /> : null}
+            {info?.source === 'onchain' ? (
+              <Pill label={info.lowLiquidity ? 'POOL · LOW LIQ' : 'ON-CHAIN PRICE'} tone={info.lowLiquidity ? 'warning' : 'info'} />
+            ) : null}
           </View>
           <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 2 }} numberOfLines={1}>
             {token.name}
@@ -467,6 +472,19 @@ export function DashboardScreen() {
             </Pressable>
           ))}
         </View>
+
+        {data.fiatEnabled && data.onchainPriceCount > 0 ? (
+          <View style={{ marginTop: 14 }}>
+            <Note tone={data.lowLiquidityPriceCount > 0 ? 'warning' : 'info'} icon="info">
+              {data.onchainPriceCount === 1 ? '1 token price is' : `${data.onchainPriceCount} token prices are`} derived from on-chain DEX pool reserves because no market price was available. Pool prices can be manipulated, especially in shallow pools
+              {data.lowLiquidityPriceCount > 0
+                ? `; ${data.lowLiquidityPriceCount} low-liquidity price${data.lowLiquidityPriceCount === 1 ? ' is' : 's are'} marked and excluded from your portfolio total.`
+                : '.'}
+            </Note>
+          </View>
+        ) : null}
+
+        <IncomingReview />
 
         {/* Assets */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 22, marginBottom: 10 }}>

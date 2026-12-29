@@ -32,6 +32,8 @@ import { AccountsScreen } from './src/screens/AccountsScreen';
 import { SecurityScreen } from './src/screens/SecurityScreen';
 import { RevealSecretScreen } from './src/screens/RevealSecretScreen';
 import { NetworkScreen } from './src/screens/NetworkScreen';
+import { ExploreScreen } from './src/screens/ExploreScreen';
+import { SandboxScreen } from './src/screens/SandboxScreen';
 
 export default function App() {
   return (
@@ -107,6 +109,7 @@ function Root() {
 const TABS: Array<{ key: TabName; label: string; icon: IconName }> = [
   { key: 'home', label: 'Home', icon: 'wallet' },
   { key: 'swap', label: 'Swap', icon: 'swap' },
+  { key: 'explore', label: 'Explore', icon: 'globe' },
   { key: 'activity', label: 'Activity', icon: 'history' },
   { key: 'settings', label: 'Settings', icon: 'settings' },
 ];
@@ -168,6 +171,9 @@ function AppShell() {
       case 'network':
         content = <NetworkScreen key={route.key} />;
         break;
+      case 'sandbox':
+        content = <SandboxScreen key={route.key} />;
+        break;
       default:
         content = <DashboardScreen key="fallback" />;
     }
@@ -175,6 +181,9 @@ function AppShell() {
     switch (nav.tab) {
       case 'swap':
         content = <SwapScreen key="tab-swap" />;
+        break;
+      case 'explore':
+        content = <ExploreScreen key="tab-explore" />;
         break;
       case 'activity':
         content = <ActivityScreen key="tab-activity" />;

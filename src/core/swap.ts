@@ -4,6 +4,7 @@ import type { RpcClient } from './rpc';
 import type { Token } from './tokens';
 import { erc20Interface } from './evm';
 import { minOutAfterSlippage, priceImpactBps } from './precision';
+import { dexById, dexesForChain, pancakeDex, type DexConfig } from './dexes';
 
 export class SwapUnavailableError extends Error {
   constructor(message: string) {
@@ -30,31 +31,29 @@ export const pairInterface = new Interface([
   'function token0() view returns (address)',
 ]);
 
-const verifiedRouters = new Map<number, string>();
+const verifiedRouters = new Set<string>();
 
 export function resetSwapVerificationCache(): void {
   verifiedRouters.clear();
 }
 
 /**
- * Verify on-chain that the configured router really belongs to the configured
- * PancakeSwap V2 factory and uses the configured WBNB. If this fails the swap
- * feature is reported unavailable instead of routing funds through an
- * unverified contract.
+ * Verify on-chain that a configured DEX router really belongs to its configured
+ * factory and uses the configured WBNB. If this fails the source is skipped
+ * instead of routing funds through an unverified contract.
  */
-export async function verifyPancakeRouter(rpc: RpcClient, chain: ChainConfig): Promise<void> {
-  const cached = verifiedRouters.get(chain.chainId);
-  if (cached) {
+export async function verifyDexRouter(rpc: RpcClient, chain: ChainConfig, dex: DexConfig): Promise<void> {
+  const cacheKey = `${chain.chainId}:${dex.router.toLowerCase()}:${dex.factory.toLowerCase()}`;
+  if (verifiedRouters.has(cacheKey)) {
     return;
   }
-  const router = chain.pancake.router;
   const results = await rpc.batch([
-    { method: 'eth_call', params: [{ to: router, data: routerInterface.encodeFunctionData('factory') }, 'latest'] },
-    { method: 'eth_call', params: [{ to: router, data: routerInterface.encodeFunctionData('WETH') }, 'latest'] },
+    { method: 'eth_call', params: [{ to: dex.router, data: routerInterface.encodeFunctionData('factory') }, 'latest'] },
+    { method: 'eth_call', params: [{ to: dex.router, data: routerInterface.encodeFunctionData('WETH') }, 'latest'] },
   ]);
   if (results[0]?.error || results[1]?.error) {
     throw new SwapUnavailableError(
-      `PancakeSwap router could not be verified on ${chain.shortName}. Swaps are unavailable.`,
+      `${dex.name} router could not be verified on ${chain.shortName}. Swaps are unavailable.`,
     );
   }
   let factory = '';
@@ -63,17 +62,22 @@ export async function verifyPancakeRouter(rpc: RpcClient, chain: ChainConfig): P
     [factory] = routerInterface.decodeFunctionResult('factory', results[0].result);
     [weth] = routerInterface.decodeFunctionResult('WETH', results[1].result);
   } catch {
-    throw new SwapUnavailableError('Unexpected response from the PancakeSwap router.');
+    throw new SwapUnavailableError(`Unexpected response from the ${dex.name} router.`);
   }
   if (
-    factory.toLowerCase() !== chain.pancake.factory.toLowerCase() ||
+    factory.toLowerCase() !== dex.factory.toLowerCase() ||
     weth.toLowerCase() !== chain.pancake.wbnb.toLowerCase()
   ) {
     throw new SwapUnavailableError(
-      `PancakeSwap router verification failed on ${chain.shortName}. Swaps are disabled to protect your funds.`,
+      `${dex.name} router verification failed on ${chain.shortName}. Swaps are disabled to protect your funds.`,
     );
   }
-  verifiedRouters.set(chain.chainId, router);
+  verifiedRouters.add(cacheKey);
+}
+
+/** Backwards-compatible wrapper for the primary PancakeSwap V2 router. */
+export async function verifyPancakeRouter(rpc: RpcClient, chain: ChainConfig): Promise<void> {
+  await verifyDexRouter(rpc, chain, pancakeDex(chain.chainId));
 }
 
 export function wrappedAddress(chain: ChainConfig, token: Token): string {
@@ -94,7 +98,7 @@ export interface SwapQuote {
   tokenIn: Token;
   tokenOut: Token;
   amountIn: bigint;
-  /** Output before slippage protection (already net of the 0.25% pool fee). */
+  /** Output before slippage protection (already net of the pool fee). */
   amountOut: bigint;
   minOut: bigint;
   priceImpactBps: number;
@@ -107,25 +111,27 @@ export interface SwapQuote {
   protocolFeeBps: number;
   quotedAt: number;
   router: string;
+  /** Verified DEX source that produced this quote. */
+  dexId: string;
+  dexName: string;
 }
 
-/** Fetch a direct-pair quote from PancakeSwap V2 (read-only RPC calls). */
-export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> {
-  const { rpc, chain, tokenIn, tokenOut, amountIn, owner, slippageBps } = params;
-
+function validateSwapInputs(params: SwapQuoteParams): void {
+  const { chain, tokenIn, tokenOut, amountIn } = params;
   if (tokenIn.chainId !== chain.chainId || tokenOut.chainId !== chain.chainId) {
     throw new SwapUnavailableError('Tokens do not belong to the selected network.');
   }
   if (amountIn <= 0n) {
     throw new SwapUnavailableError('Enter an amount greater than zero.');
   }
-  if (
-    tokenIn.address.toLowerCase() === tokenOut.address.toLowerCase()
-  ) {
+  if (tokenIn.address.toLowerCase() === tokenOut.address.toLowerCase()) {
     throw new SwapUnavailableError('Select two different tokens.');
   }
+}
 
-  await verifyPancakeRouter(rpc, chain);
+async function quoteOnDex(params: SwapQuoteParams, dex: DexConfig): Promise<SwapQuote> {
+  const { rpc, chain, tokenIn, tokenOut, amountIn, owner, slippageBps } = params;
+  validateSwapInputs(params);
 
   const pathIn = wrappedAddress(chain, tokenIn);
   const pathOut = wrappedAddress(chain, tokenOut);
@@ -133,9 +139,11 @@ export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> 
     throw new SwapUnavailableError('Select two different tokens.');
   }
 
+  await verifyDexRouter(rpc, chain, dex);
+
   const pairHex = await rpc.call('eth_call', [
     {
-      to: chain.pancake.factory,
+      to: dex.factory,
       data: factoryInterface.encodeFunctionData('getPair', [pathIn, pathOut]),
     },
     'latest',
@@ -143,7 +151,7 @@ export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> 
   const [pairAddress] = factoryInterface.decodeFunctionResult('getPair', pairHex);
   if (!pairAddress || pairAddress === '0x0000000000000000000000000000000000000000') {
     throw new SwapUnavailableError(
-      `No PancakeSwap V2 liquidity pool exists for this pair on ${chain.shortName}.`,
+      `No ${dex.name} liquidity pool exists for this pair on ${chain.shortName}.`,
     );
   }
 
@@ -152,7 +160,7 @@ export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> 
       method: 'eth_call',
       params: [
         {
-          to: chain.pancake.router,
+          to: dex.router,
           data: routerInterface.encodeFunctionData('getAmountsOut', [amountIn, [pathIn, pathOut]]),
         },
         'latest',
@@ -173,7 +181,7 @@ export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> 
       params: [
         {
           to: tokenIn.address,
-          data: erc20Interface.encodeFunctionData('allowance', [owner, chain.pancake.router]),
+          data: erc20Interface.encodeFunctionData('allowance', [owner, dex.router]),
         },
         'latest',
       ],
@@ -183,7 +191,7 @@ export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> 
   const results = await rpc.batch(calls);
   for (let i = 0; i < 3; i++) {
     if (results[i]?.error) {
-      throw new SwapUnavailableError('Unable to fetch a swap quote from PancakeSwap right now.');
+      throw new SwapUnavailableError(`Unable to fetch a swap quote from ${dex.name} right now.`);
     }
   }
 
@@ -192,11 +200,11 @@ export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> 
     const decoded = routerInterface.decodeFunctionResult('getAmountsOut', results[0].result);
     amounts = (decoded[0] as bigint[]).map(a => BigInt(a));
   } catch {
-    throw new SwapUnavailableError('Unexpected quote response from PancakeSwap.');
+    throw new SwapUnavailableError(`Unexpected quote response from ${dex.name}.`);
   }
   const amountOut = amounts[amounts.length - 1] ?? 0n;
   if (amountOut <= 0n) {
-    throw new SwapUnavailableError('Pool has no output liquidity for this trade.');
+    throw new SwapUnavailableError(`${dex.name} pool has no output liquidity for this trade.`);
   }
 
   let reserve0: bigint;
@@ -208,12 +216,12 @@ export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> 
     reserve1 = BigInt(reserves[1]);
     [token0] = pairInterface.decodeFunctionResult('token0', results[2].result);
   } catch {
-    throw new SwapUnavailableError('Unexpected pool response from PancakeSwap.');
+    throw new SwapUnavailableError(`Unexpected pool response from ${dex.name}.`);
   }
   const reserveIn = token0.toLowerCase() === pathIn.toLowerCase() ? reserve0 : reserve1;
   const impact = priceImpactBps(amountIn, reserveIn);
   if (impact == null) {
-    throw new SwapUnavailableError('Pool has no liquidity for this trade.');
+    throw new SwapUnavailableError(`${dex.name} pool has no liquidity for this trade.`);
   }
 
   let allowance = 0n;
@@ -242,10 +250,77 @@ export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> 
     needsApproval: !tokenIn.native && allowance < amountIn,
     allowance,
     slippageBps,
-    protocolFeeBps: chain.swapFeeBps,
+    protocolFeeBps: dex.feeBps,
     quotedAt: Date.now(),
-    router: chain.pancake.router,
+    router: dex.router,
+    dexId: dex.id,
+    dexName: dex.name,
   };
+}
+
+/**
+ * Fetch a direct-pair quote from the primary PancakeSwap V2 router (read-only
+ * RPC calls). Kept as the single-source API; `getBestSwapQuote` compares all
+ * verified sources.
+ */
+export async function getSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> {
+  return quoteOnDex(params, pancakeDex(params.chain.chainId));
+}
+
+/** Quote a direct pair on one specific DEX source (used to lock an execution route). */
+export async function getSwapQuoteForDex(params: SwapQuoteParams, dexId: string): Promise<SwapQuote> {
+  const dex = dexById(params.chain.chainId, dexId);
+  if (!dex) {
+    throw new SwapUnavailableError('That swap source is not available on the selected network.');
+  }
+  return quoteOnDex(params, dex);
+}
+
+/**
+ * Compare direct-pair quotes across every verified DEX source available on the
+ * selected chain. Returns all successful quotes sorted by highest output.
+ * Sources that fail verification or have no pool are skipped. Any non-zero
+ * liquidity is considered (price-impact guards still run in the UI/execution
+ * layer). Throws if no source can quote the pair.
+ */
+export async function getSwapQuotes(params: SwapQuoteParams): Promise<SwapQuote[]> {
+  validateSwapInputs(params);
+  const sources = dexesForChain(params.chain.chainId);
+  const settled = await Promise.allSettled(sources.map(dex => quoteOnDex(params, dex)));
+  const quotes = settled
+    .filter((r): r is PromiseFulfilledResult<SwapQuote> => r.status === 'fulfilled')
+    .map(r => r.value)
+    .filter(q => q.amountOut > 0n);
+  if (!quotes.length) {
+    const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    const nonSwap = rejected.find(r => !(r.reason instanceof SwapUnavailableError));
+    if (nonSwap) {
+      throw nonSwap.reason;
+    }
+    const liquidityMissing = rejected.find(
+      r => r.reason instanceof SwapUnavailableError && /no .*liquidity pool exists/i.test(r.reason.message),
+    );
+    if (liquidityMissing && rejected.length === sources.length) {
+      throw new SwapUnavailableError(
+        `No verified DEX pool exists for this pair on ${params.chain.shortName}.`,
+      );
+    }
+    throw rejected[0]?.reason ?? new SwapUnavailableError('No verified DEX pool can quote this pair right now.');
+  }
+  quotes.sort((a, b) => {
+    if (a.amountOut === b.amountOut) {
+      // Prefer the configured source order on ties (PancakeSwap first).
+      return sources.findIndex(s => s.id === a.dexId) - sources.findIndex(s => s.id === b.dexId);
+    }
+    return a.amountOut > b.amountOut ? -1 : 1;
+  });
+  return quotes;
+}
+
+/** Highest-output direct-pair quote across every verified DEX source. */
+export async function getBestSwapQuote(params: SwapQuoteParams): Promise<SwapQuote> {
+  const quotes = await getSwapQuotes(params);
+  return quotes[0];
 }
 
 export interface SwapRequest {
@@ -254,13 +329,18 @@ export interface SwapRequest {
   value: bigint;
 }
 
-export function buildApprovalRequest(chain: ChainConfig, token: Token, amount: bigint): SwapRequest {
+export function buildApprovalRequest(
+  chain: ChainConfig,
+  token: Token,
+  amount: bigint,
+  spender: string = chain.pancake.router,
+): SwapRequest {
   if (token.native) {
     throw new Error('Native coin does not need approval');
   }
   return {
     to: token.address,
-    data: erc20Interface.encodeFunctionData('approve', [chain.pancake.router, amount]),
+    data: erc20Interface.encodeFunctionData('approve', [spender, amount]),
     value: 0n,
   };
 }
@@ -301,7 +381,7 @@ export function buildSwapRequest(
       deadline,
     ]);
   }
-  return { to: chain.pancake.router, data, value };
+  return { to: quote.router, data, value };
 }
 
 export function swapDeadline(nowMs: number = Date.now(), minutes = 20): number {

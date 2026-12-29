@@ -15,6 +15,7 @@ import { keyOf } from '../core/tokens';
 import { validateLogoUrl } from '../core/logos';
 import { formatFiat, formatPrice, formatTokenAmount } from '../core/precision';
 import { clampPrecision } from '../core/precision';
+import { shortAddress } from '../core/validation';
 
 const PRESET_PRECISIONS = [0, 2, 4, 6, 8];
 
@@ -57,6 +58,8 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
   const formattedBalance = balance == null ? '—' : formatTokenAmount(balance, token.decimals, effective);
   const fiatValue = data.fiatValueOf(token);
   const priceUsd = data.pricesUsd[key];
+  const priceMeta = data.priceInfoOf(token);
+  const onchainRecord = data.onchainPrices[key];
 
   const sourceLabel = isCustom
     ? `Custom override · ${clampPrecision(override, token.decimals)} decimals`
@@ -155,9 +158,21 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
               : 'Fiat estimates are turned off'}
         </Text>
         {data.fiatEnabled && priceUsd != null && data.fiatRate != null ? (
-          <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 3 }}>
+          <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 3 }} testID="detail-price">
             1 {token.symbol} = {formatPrice(priceUsd, currency, data.fiatRate)}
           </Text>
+        ) : null}
+        {data.fiatEnabled && priceMeta ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Pill
+              label={priceMeta.source === 'onchain' ? 'ON-CHAIN POOL PRICE' : 'MARKET PRICE'}
+              tone={priceMeta.source === 'onchain' ? (priceMeta.lowLiquidity ? 'warning' : 'info') : 'success'}
+              icon={priceMeta.source === 'onchain' ? 'info' : undefined}
+            />
+            {priceMeta.source === 'onchain' && priceMeta.lowLiquidity ? (
+              <Pill label="LOW LIQUIDITY · EXCLUDED FROM TOTAL" tone="warning" icon="warning" />
+            ) : null}
+          </View>
         ) : null}
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 18 }}>
           <Button title="Send" icon="send" size="md" style={{ flex: 1 }} onPress={() => nav.push('send', { tokenKey: key })} testID="detail-send" />
@@ -165,6 +180,52 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
           <Button title="Swap" icon="swap" size="md" variant="secondary" style={{ flex: 1 }} onPress={() => nav.openSwap(key)} testID="detail-swap" />
         </View>
       </Card>
+
+      {data.fiatEnabled && priceMeta?.source === 'onchain' ? (
+        <>
+          <Text style={[styles.section, { color: colors.textMuted }]}>PRICE SOURCE</Text>
+          <Card>
+            <KeyValueRow label="Source" value="On-chain DEX pool reserves" valueColor={colors.accent} bold />
+            {priceMeta.dexName ? <KeyValueRow label="DEX" value={priceMeta.dexName} /> : null}
+            {priceMeta.anchorSymbol ? (
+              <KeyValueRow
+                label="Priced against"
+                value={`${priceMeta.anchorSymbol}${priceMeta.anchorSource ? ` (${priceMeta.anchorSource === 'market' ? 'market rate' : priceMeta.anchorSource === 'stable-1usd' ? 'stablecoin $1 peg' : 'on-chain pool'})` : ''}`}
+              />
+            ) : null}
+            {priceMeta.poolAddress ? (
+              <KeyValueRow label="Pool contract" value={shortAddress(priceMeta.poolAddress, 8)} mono />
+            ) : null}
+            {priceMeta.poolLiquidityUsd != null ? (
+              <KeyValueRow
+                label="Pool liquidity"
+                value={`≈ ${formatFiat(priceMeta.poolLiquidityUsd, currency)}`}
+                valueColor={priceMeta.lowLiquidity ? colors.warning : undefined}
+              />
+            ) : null}
+            {onchainRecord ? (
+              <KeyValueRow
+                label="Pool reserves"
+                value={`${onchainRecord.tokenReserve.toPrecision(4)} ${token.symbol} / ${onchainRecord.anchorReserve.toPrecision(6)} ${onchainRecord.anchorSymbol}`}
+              />
+            ) : null}
+            <View style={{ marginTop: 10 }}>
+              <Note tone={priceMeta.lowLiquidity ? 'warning' : 'info'} icon={priceMeta.lowLiquidity ? 'warning' : 'info'}>
+                {priceMeta.lowLiquidity
+                  ? `This price comes from a shallow pool (under $1,000 total liquidity). It is shown because you enabled on-chain pricing, but it is easy to manipulate and is excluded from your portfolio total. Do not treat it as a reliable market value.`
+                  : 'This price is calculated from the reserve ratio of a DEX pool on verified factories because no public market price was available. It reflects only that pool and can diverge from any real market value.'}
+              </Note>
+            </View>
+          </Card>
+        </>
+      ) : null}
+      {data.fiatEnabled && priceMeta?.source === 'market' ? (
+        <View style={{ marginTop: 12 }}>
+          <Note tone="neutral" icon="info">
+            Price source: public market feed (DefiLlama / FX rates). Approximate only; not an execution quote.
+          </Note>
+        </View>
+      ) : null}
 
       {/* Coin logo */}
       <Text style={[styles.section, { color: colors.textMuted }]}>COIN LOGO</Text>
@@ -213,7 +274,7 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
         </View>
         <View style={{ marginTop: 12 }}>
           <Note tone="neutral" icon="info">
-            Real coin logos are matched strictly by contract address from public registries (PancakeSwap token list and Trust Wallet assets). A custom URL takes priority, is stored only on this device, and loads directly from the host you choose — that host can see your IP address. SHADOWLYNX never uploads your logo URLs or wallet data.
+            Real coin logos are matched strictly by contract address from public token registries (PancakeSwap, Trust Wallet, CoinGecko, ApeSwap and SushiSwap), filtered to allowlisted hosts. Automatic logos are optional and can be turned off in Settings. A custom URL takes priority, is stored only on this device, and loads directly from the host you choose — that host can see your IP address. SHADOWLYNX never uploads your logo URLs or wallet data.
           </Note>
         </View>
       </Card>

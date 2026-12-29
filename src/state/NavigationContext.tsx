@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 
-export type TabName = 'home' | 'swap' | 'activity' | 'settings';
+export type TabName = 'home' | 'swap' | 'explore' | 'activity' | 'settings';
 
 export type RouteName =
   | 'send'
@@ -10,7 +10,8 @@ export type RouteName =
   | 'accounts'
   | 'security'
   | 'revealSecret'
-  | 'network';
+  | 'network'
+  | 'sandbox';
 
 export interface Route {
   name: RouteName;

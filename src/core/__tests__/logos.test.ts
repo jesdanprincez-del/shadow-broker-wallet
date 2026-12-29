@@ -61,12 +61,13 @@ describe('parseTokenListLogos', () => {
         { chainId: 'bad', address: CAKE, logoURI: 'https://example.com/a.png' },
         { chainId: 56, address: '0x1234', logoURI: 'https://example.com/b.png' },
         { chainId: 97, address: '0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd', logoURI: 'https://example.com/testnet.png' },
+        { chainId: 97, address: '0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd', logoURI: 'https://raw.githubusercontent.com/trustwallet/assets/master/testnet.png' },
         null,
       ],
     });
     expect(parsed).toEqual({
       [`56:${CAKE.toLowerCase()}`]: 'https://tokens.pancakeswap.finance/images/cake.png',
-      '97:0xae13d989dac2f0debff460ac112a837c89baa7cd': 'https://example.com/testnet.png',
+      '97:0xae13d989dac2f0debff460ac112a837c89baa7cd': 'https://raw.githubusercontent.com/trustwallet/assets/master/testnet.png',
     });
   });
 
@@ -117,30 +118,83 @@ describe('resolveLogoCandidates', () => {
 });
 
 describe('fetchTokenListLogos', () => {
-  it('fetches and parses the public token list', async () => {
+  it('fetches, merges and parses every configured public token-list source', async () => {
     const originalFetch = global.fetch;
-    const mockFetch = jest.fn(async () => ({
+    const mockFetch = jest.fn(async (url: string) => ({
       ok: true,
       status: 200,
-      json: async () => ({
-        tokens: [{ chainId: 56, address: CAKE, logoURI: 'https://tokens.pancakeswap.finance/images/cake.png' }],
-      }),
+      json: async () =>
+        url.includes('trustwallet')
+          ? {
+              tokens: [
+                { chainId: 56, address: CAKE, logoURI: 'https://raw.githubusercontent.com/trustwallet/assets/master/cake.png' },
+                { chainId: 56, address: '0x1111111111111111111111111111111111111111', logoURI: 'https://assets-cdn.trustwallet.com/x.png' },
+              ],
+            }
+          : {
+              tokens: [{ chainId: 56, address: CAKE, logoURI: 'https://tokens.pancakeswap.finance/images/cake.png' }],
+            },
     }));
     (global as any).fetch = mockFetch;
     try {
       const logos = await fetchTokenListLogos(1000);
-      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledTimes(5);
+      expect(logos[`56:${CAKE.toLowerCase()}`]).toBe('https://tokens.pancakeswap.finance/images/cake.png');
+      expect(logos['56:0x1111111111111111111111111111111111111111']).toBe('https://assets-cdn.trustwallet.com/x.png');
+    } finally {
+      (global as any).fetch = originalFetch;
+    }
+  });
+
+  it('keeps working when one source fails and retries a transient failure', async () => {
+    const originalFetch = global.fetch;
+    let pancakeCalls = 0;
+    const mockFetch = jest.fn(async (url: string) => {
+      if (url.includes('pancakeswap')) {
+        pancakeCalls += 1;
+        if (pancakeCalls === 1) {
+          return { ok: false, status: 503 };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tokens: [{ chainId: 56, address: CAKE, logoURI: 'https://tokens.pancakeswap.finance/images/cake.png' }],
+          }),
+        };
+      }
+      if (url.includes('trustwallet')) {
+        return { ok: false, status: 404 };
+      }
+      return { ok: true, status: 200, json: async () => ({ tokens: [] }) };
+    });
+    (global as any).fetch = mockFetch;
+    try {
+      const logos = await fetchTokenListLogos(1000);
+      expect(pancakeCalls).toBe(2);
       expect(logos[`56:${CAKE.toLowerCase()}`]).toBe('https://tokens.pancakeswap.finance/images/cake.png');
     } finally {
       (global as any).fetch = originalFetch;
     }
   });
 
-  it('throws on a failed response', async () => {
+  it('filters automatic logos to allowlisted hosts and throws only when every source fails', async () => {
     const originalFetch = global.fetch;
-    (global as any).fetch = jest.fn(async () => ({ ok: false, status: 503 }));
+    (global as any).fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tokens: [{ chainId: 56, address: CAKE, logoURI: 'https://evil.example/cake.png' }],
+      }),
+    }));
     try {
-      await expect(fetchTokenListLogos(1000)).rejects.toThrow('Token list HTTP 503');
+      await expect(fetchTokenListLogos(1000)).resolves.toEqual({});
+    } finally {
+      (global as any).fetch = originalFetch;
+    }
+    (global as any).fetch = jest.fn(async () => ({ ok: false, status: 404 }));
+    try {
+      await expect(fetchTokenListLogos(1000)).rejects.toThrow(/Token lists unavailable/);
     } finally {
       (global as any).fetch = originalFetch;
     }

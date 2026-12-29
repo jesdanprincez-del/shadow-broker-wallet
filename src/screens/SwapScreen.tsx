@@ -52,12 +52,14 @@ import {
   SwapUnavailableError,
   buildApprovalRequest,
   buildSwapRequest,
-  getSwapQuote,
+  getSwapQuoteForDex,
+  getSwapQuotes,
   isExtremePriceImpact,
   isHighPriceImpact,
   swapDeadline,
   type SwapQuote,
 } from '../core/swap';
+import { dexesForChain } from '../core/dexes';
 import { VaultError } from '../core/vault';
 import { txExplorerUrl } from '../core/chains';
 
@@ -81,6 +83,7 @@ interface SwapResultState {
   decimalsIn: number;
   decimalsOut: number;
   minOut: bigint;
+  dexName: string;
 }
 
 const FALLBACK_SWAP_GAS = 300_000n;
@@ -105,6 +108,12 @@ export function SwapScreen() {
   const owner = account?.address ?? '';
 
   const nativeToken = useMemo(() => tokens.find(t => t.native), [tokens]);
+  const availableDexes = useMemo(() => dexesForChain(chain.chainId), [chain.chainId]);
+
+  // Switching network changes the verified DEX list; fall back to automatic best.
+  useEffect(() => {
+    setDexChoice('best');
+  }, [chain.chainId]);
   const defaultOut = useMemo(() => {
     // Prefer a stablecoin on mainnet; on testnet prefer WBNB (the router's wrapped native).
     const preferred = tokens.find(t => !t.native && (t.symbol === 'USDT' || t.symbol === 'WBNB'));
@@ -119,6 +128,8 @@ export function SwapScreen() {
   const [customSlippageText, setCustomSlippageText] = useState('');
 
   const [quote, setQuote] = useState<SwapQuote | null>(null);
+  const [dexChoice, setDexChoice] = useState<string>('best');
+  const [dexQuotes, setDexQuotes] = useState<SwapQuote[]>([]);
   const [quoting, setQuoting] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [quoteUnavailable, setQuoteUnavailable] = useState(false);
@@ -213,10 +224,11 @@ export function SwapScreen() {
     [data.fiatEnabled, data.pricesUsd, data.fiatRate, nativeToken],
   );
 
-  /* ── Quote (debounced) ─────────────────────────────────────────────── */
+  /* ── Quote (debounced, across all verified DEX sources or one selected DEX) ── */
   useEffect(() => {
     const seq = ++quoteSeq.current;
     setQuote(null);
+    setDexQuotes([]);
     setQuoteError(null);
     setQuoteUnavailable(false);
     setGas(null);
@@ -228,7 +240,7 @@ export function SwapScreen() {
     setQuoting(true);
     const timer = setTimeout(async () => {
       try {
-        const q = await getSwapQuote({
+        const request = {
           rpc: getRpc(chain.chainId),
           chain,
           tokenIn,
@@ -236,11 +248,17 @@ export function SwapScreen() {
           amountIn,
           owner,
           slippageBps,
-        });
+        };
+        const activeChoice = availableDexes.some(d => d.id === dexChoice) ? dexChoice : 'best';
+        const quotes =
+          activeChoice === 'best'
+            ? await getSwapQuotes(request)
+            : [await getSwapQuoteForDex(request, activeChoice)];
         if (seq !== quoteSeq.current) {
           return;
         }
-        setQuote(q);
+        setDexQuotes(quotes);
+        setQuote(quotes[0] ?? null);
         setQuoteError(null);
         setQuoteUnavailable(false);
       } catch (e) {
@@ -248,6 +266,7 @@ export function SwapScreen() {
           return;
         }
         setQuote(null);
+        setDexQuotes([]);
         if (e instanceof SwapUnavailableError) {
           setQuoteUnavailable(true);
           setQuoteError(e.message);
@@ -263,7 +282,7 @@ export function SwapScreen() {
       }
     }, 450);
     return () => clearTimeout(timer);
-  }, [tokenIn, tokenOut, sameToken, amountIn, owner, chain, slippageBps]);
+  }, [tokenIn, tokenOut, sameToken, amountIn, owner, chain, slippageBps, dexChoice, availableDexes]);
 
   /* ── Gas estimate for the quoted swap ──────────────────────────────── */
   useEffect(() => {
@@ -282,7 +301,7 @@ export function SwapScreen() {
         const gasPrice = await fetchGasPrice(rpc);
         let approveGas = 0n;
         if (quote.needsApproval && !tokenIn.native) {
-          const approval = buildApprovalRequest(chain, tokenIn, quote.amountIn);
+          const approval = buildApprovalRequest(chain, tokenIn, quote.amountIn, quote.router);
           const estA = await estimateGas(rpc, { from: owner, to: approval.to, data: approval.data, value: 0n });
           approveGas = withGasBuffer(estA, APPROVAL_GAS_BUFFER_BPS);
         }
@@ -393,10 +412,19 @@ export function SwapScreen() {
 
   const resetQuoteState = () => {
     setQuote(null);
+    setDexQuotes([]);
     setQuoteError(null);
     setQuoteUnavailable(false);
     setGas(null);
     setGasError(null);
+  };
+
+  const selectDex = (id: string) => {
+    if (id === dexChoice) {
+      return;
+    }
+    resetQuoteState();
+    setDexChoice(id);
   };
 
   const handlePick = (side: Side, picked: Token) => {
@@ -506,15 +534,20 @@ export function SwapScreen() {
     try {
       /* 1 — refresh the quote so amounts, reserves and impact are current */
       setExecStage('Refreshing quote…');
-      let fresh = await getSwapQuote({
-        rpc,
-        chain,
-        tokenIn,
-        tokenOut,
-        amountIn: quote.amountIn,
-        owner: account.address,
-        slippageBps,
-      });
+      // Lock the execution to the DEX that produced the reviewed quote so the
+      // approval spender and swap router can never diverge between steps.
+      let fresh = await getSwapQuoteForDex(
+        {
+          rpc,
+          chain,
+          tokenIn,
+          tokenOut,
+          amountIn: quote.amountIn,
+          owner: account.address,
+          slippageBps,
+        },
+        quote.dexId,
+      );
       if (isExtremePriceImpact(fresh.priceImpactBps)) {
         throw new SwapUnavailableError(
           `Price impact is now ${(fresh.priceImpactBps / 100).toFixed(2)}%, above the 10% safety limit. Swap cancelled.`,
@@ -526,7 +559,7 @@ export function SwapScreen() {
         if (tokenIn.native) {
           throw new Error('Native coin cannot require approval');
         }
-        const approval = buildApprovalRequest(chain, tokenIn, fresh.amountIn);
+        const approval = buildApprovalRequest(chain, tokenIn, fresh.amountIn, fresh.router);
         setExecStage('Estimating approval fee…');
         const approveEst = await estimateGas(rpc, { from: account.address, to: approval.to, data: approval.data, value: 0n });
         const approveLimit = withGasBuffer(approveEst, APPROVAL_GAS_BUFFER_BPS);
@@ -538,7 +571,7 @@ export function SwapScreen() {
         setExecStage('Authenticate to approve…');
         const pkApprove = await wallet.authorizePrivateKey(
           account.id,
-          `Approve ${tokenIn.symbol} for PancakeSwap V2`,
+          `Approve ${tokenIn.symbol} for ${fresh.dexName}`,
         );
         setExecStage('Approve in your wallet…');
         const approvalRes = await signAndBroadcast(rpc, pkApprove, chain.chainId, {
@@ -552,7 +585,7 @@ export function SwapScreen() {
           hash: approvalRes.hash,
           chainId: chain.chainId,
           from: account.address,
-          to: chain.pancake.router,
+          to: fresh.router,
           type: 'approve',
           symbol: tokenIn.symbol,
           amount: fresh.amountIn.toString(),
@@ -578,15 +611,18 @@ export function SwapScreen() {
 
         /* 3 — re-quote after approval (allowance now exists) */
         setExecStage('Preparing swap…');
-        fresh = await getSwapQuote({
-          rpc,
-          chain,
-          tokenIn,
-          tokenOut,
-          amountIn: quote.amountIn,
-          owner: account.address,
-          slippageBps,
-        });
+        fresh = await getSwapQuoteForDex(
+          {
+            rpc,
+            chain,
+            tokenIn,
+            tokenOut,
+            amountIn: quote.amountIn,
+            owner: account.address,
+            slippageBps,
+          },
+          quote.dexId,
+        );
         if (fresh.needsApproval) {
           throw new Error('Approval is confirmed but the allowance is not visible yet. Wait a few seconds and try again.');
         }
@@ -620,7 +656,7 @@ export function SwapScreen() {
       setExecStage('Authenticate to swap…');
       const pkSwap = await wallet.authorizePrivateKey(
         account.id,
-        `Swap ${tokenIn.symbol} for ${tokenOut.symbol} on PancakeSwap V2`,
+        `Swap ${tokenIn.symbol} for ${tokenOut.symbol} on ${fresh.dexName}`,
       );
       setExecStage('Swap in your wallet…');
       const swapRes = await signAndBroadcast(rpc, pkSwap, chain.chainId, {
@@ -654,6 +690,7 @@ export function SwapScreen() {
         symbolOut: tokenOut.symbol,
         decimalsIn: tokenIn.decimals,
         decimalsOut: tokenOut.decimals,
+        dexName: fresh.dexName,
       };
       setReviewOpen(false);
       setResult(swapSummary);
@@ -715,6 +752,7 @@ export function SwapScreen() {
             <KeyValueRow label="You paid" value={`${formatTokenAmount(result.amountIn, result.decimalsIn, Math.min(result.decimalsIn, 8))} ${result.symbolIn}`} bold />
             <KeyValueRow label="You received (quoted)" value={`${formatTokenAmount(result.amountOut, result.decimalsOut, Math.min(result.decimalsOut, 8))} ${result.symbolOut}`} bold />
             <KeyValueRow label="Minimum received" value={`${formatTokenAmount(result.minOut, result.decimalsOut, Math.min(result.decimalsOut, 8))} ${result.symbolOut}`} />
+            <KeyValueRow label="Swap source" value={result.dexName} />
             <KeyValueRow label="Network" value={`${chain.name} (${chain.chainId})`} />
             <KeyValueRow label="Network fee" value={result.fee != null ? `${formatTokenAmount(result.fee, 18, 8)} ${chain.nativeSymbol}` : 'Pending'} />
             <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 8 }} />
@@ -781,7 +819,7 @@ export function SwapScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Header title="Swap" subtitle="PancakeSwap V2 · direct pairs" right={<NetworkBadge />} />
+        <Header title="Swap" subtitle="Multi-DEX · verified direct pairs" right={<NetworkBadge />} />
         <TestnetRibbon />
 
         {/* You pay */}
@@ -876,13 +914,73 @@ export function SwapScreen() {
             </View>
           </View>
           <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 8 }} numberOfLines={1}>
-            {rateDisplay ?? (sameToken ? 'Select two different tokens' : quoting ? 'Fetching live quote from PancakeSwap…' : 'Enter an amount to get a quote')}
+            {rateDisplay ?? (sameToken ? 'Select two different tokens' : quoting ? 'Comparing verified DEX pools…' : 'Enter an amount to compare DEX quotes')}
           </Text>
         </View>
 
         {sameToken ? (
           <View style={{ marginTop: 12 }}>
             <Note tone="warning" icon="warning">Choose two different assets to swap.</Note>
+          </View>
+        ) : null}
+
+        {/* Swap source selector */}
+        {!sameToken && amountIn != null && amountIn > 0n ? (
+          <View style={{ marginTop: 14 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <Text style={styles.panelLabel}>SWAP SOURCE</Text>
+              <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted }}>
+                {dexChoice === 'best' ? `Best of ${availableDexes.length} verified DEXs` : 'Single verified DEX'}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              <Pressable
+                onPress={() => selectDex('best')}
+                testID="swap-dex-best"
+                accessibilityRole="button"
+                accessibilityState={{ selected: dexChoice === 'best' }}
+                style={[
+                  styles.sourceChip,
+                  {
+                    backgroundColor: dexChoice === 'best' ? colors.accentSoft : colors.surface,
+                    borderColor: dexChoice === 'best' ? colors.accent : colors.border,
+                  },
+                ]}
+              >
+                <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: dexChoice === 'best' ? colors.accent : colors.textSecondary }}>
+                  Best price
+                </Text>
+              </Pressable>
+              {availableDexes.map(dex => {
+                const active = dexChoice === dex.id;
+                const found = dexQuotes.find(q => q.dexId === dex.id);
+                return (
+                  <Pressable
+                    key={dex.id}
+                    onPress={() => selectDex(dex.id)}
+                    testID={`swap-dex-${dex.id}`}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      styles.sourceChip,
+                      {
+                        backgroundColor: active ? colors.accentSoft : colors.surface,
+                        borderColor: active ? colors.accent : colors.border,
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: active ? colors.accent : colors.textSecondary }}>
+                      {dex.name.replace(' V2', '').replace(' BSC', '')}{found ? ' · quoted' : ''}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {quoting ? (
+              <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, marginTop: 8 }}>
+                Comparing live quotes across verified factories…
+              </Text>
+            ) : null}
           </View>
         ) : null}
 
@@ -908,7 +1006,7 @@ export function SwapScreen() {
               value={`${formatTokenAmount(quote.minOut, tokenOut.decimals, Math.min(tokenOut.decimals, 8))} ${tokenOut.symbol}`}
             />
             <KeyValueRow label="Slippage tolerance" value={formatPercentFromBps(slippageBps)} />
-            <KeyValueRow label="Pool fee (included)" value={formatPercentFromBps(quote.protocolFeeBps)} />
+            <KeyValueRow label="Pool fee (configured)" value={formatPercentFromBps(quote.protocolFeeBps)} />
             <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 6 }} />
             <KeyValueRow
               label="Network fee"
@@ -924,7 +1022,8 @@ export function SwapScreen() {
                       : '—'
               }
             />
-            <KeyValueRow label="Router" value={`${shortAddress(chain.pancake.router, 6)} · verified on-chain`} valueColor={colors.textSecondary} />
+            <KeyValueRow label="DEX source" value={quote.dexName} valueColor={colors.accent} bold />
+            <KeyValueRow label="Router" value={`${shortAddress(quote.router, 6)} · factory & WBNB verified on-chain`} valueColor={colors.textSecondary} />
             {quote.needsApproval ? (
               <View style={{ flexDirection: 'row', marginTop: 8 }}>
                 <Pill label="ONE-TIME APPROVAL REQUIRED" tone="info" icon="shield" />
@@ -1020,7 +1119,7 @@ export function SwapScreen() {
         />
         <View style={{ marginTop: 12 }}>
           <Note tone="neutral" icon="shieldCheck">
-            Swaps route through the verified PancakeSwap V2 router on {chain.shortName} using direct pairs only. Quotes come from live pool reserves. If the router cannot be verified on-chain or no direct pool exists, swapping is disabled.
+            Swaps route through the highest-output verified V2-compatible router on {chain.shortName} ({availableDexes.map(d => d.name).join(', ')}) using direct pairs only. Each router's factory() and WETH() are verified on-chain before use; quotes come from live pool reserves. If no verified direct pool exists, or price impact is extreme, swapping is disabled. Low-liquidity pools can be highly volatile — check price impact.
           </Note>
         </View>
       </ScrollView>
@@ -1126,11 +1225,11 @@ export function SwapScreen() {
             <View style={{ height: 12 }} />
             <KeyValueRow label="Network" value={`${chain.name} (${chain.chainId})`} />
             {quote.needsApproval ? (
-              <KeyValueRow label="Step 1 · Approval" value={`Allow PancakeSwap V2 router to spend exactly ${formatTokenAmount(quote.amountIn, tokenIn.decimals, Math.min(tokenIn.decimals, 8))} ${tokenIn.symbol}`} />
+              <KeyValueRow label="Step 1 · Approval" value={`Allow ${quote.dexName} router to spend exactly ${formatTokenAmount(quote.amountIn, tokenIn.decimals, Math.min(tokenIn.decimals, 8))} ${tokenIn.symbol}`} />
             ) : null}
             <KeyValueRow
               label={quote.needsApproval ? 'Step 2 · Swap' : 'Swap'}
-              value={`PancakeSwap V2 router · ${shortAddress(chain.pancake.router, 6)}`}
+              value={`${quote.dexName} router · ${shortAddress(quote.router, 6)}`}
             />
             <KeyValueRow label="Minimum received" value={`${formatTokenAmount(quote.minOut, tokenOut.decimals, Math.min(tokenOut.decimals, 8))} ${tokenOut.symbol}`} bold />
             <KeyValueRow label="Slippage tolerance" value={formatPercentFromBps(slippageBps)} />
@@ -1140,7 +1239,7 @@ export function SwapScreen() {
               valueColor={highImpact ? colors.warning : colors.success}
               bold
             />
-            <KeyValueRow label="Protocol fee (included)" value={formatPercentFromBps(quote.protocolFeeBps)} />
+            <KeyValueRow label="Pool fee (configured)" value={formatPercentFromBps(quote.protocolFeeBps)} />
             <KeyValueRow
               label="Network fee"
               value={
@@ -1218,6 +1317,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 10,
     borderRadius: radius.md,
+    borderWidth: 1,
+  },
+  sourceChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
     borderWidth: 1,
   },
   tokenOption: {

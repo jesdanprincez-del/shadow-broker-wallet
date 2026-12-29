@@ -277,6 +277,8 @@ describe('transaction builders', () => {
     protocolFeeBps: 25,
     quotedAt: 1_700_000_000_000,
     router: MAINNET.pancake.router,
+    dexId: 'pancakeswap-v2',
+    dexName: 'PancakeSwap V2',
   };
   const deadline = 1_800_000_000;
 
@@ -336,5 +338,189 @@ describe('transaction builders', () => {
     expect(isHighPriceImpact(300)).toBe(true);
     expect(isExtremePriceImpact(999)).toBe(false);
     expect(isExtremePriceImpact(1000)).toBe(true);
+  });
+});
+
+describe('multi-DEX quoting', () => {
+  const { dexesForChain } = require('../dexes') as typeof import('../dexes');
+  const {
+    getBestSwapQuote: getBest,
+    getSwapQuoteForDex: getForDex,
+    getSwapQuotes: getQuotes,
+  } = require('../swap') as typeof import('../swap');
+
+  function multiDexRpc(config: {
+    factoryRouters: Record<string, string>;
+    weth?: string;
+    pairs: Record<string, { pair: string; token0: string; reserve0: bigint; reserve1: bigint }>;
+    amountsOut: Record<string, bigint>;
+    allowance?: bigint;
+  }): RpcClient {
+    const routerToFactory = new Map(Object.entries(config.factoryRouters).map(([f, r]) => [r.toLowerCase(), f.toLowerCase()]));
+    const call = async (method: string, params: any[]) => {
+      if (method !== 'eth_call') {
+        throw new Error(`unexpected ${method}`);
+      }
+      const to = String(params[0].to).toLowerCase();
+      const data = String(params[0].data);
+      const selector = data.slice(0, 10);
+      if (routerToFactory.has(to)) {
+        if (selector === routerInterface.getFunction('factory')!.selector) {
+          return routerInterface.encodeFunctionResult('factory', [routerToFactory.get(to)!]);
+        }
+        if (selector === routerInterface.getFunction('WETH')!.selector) {
+          return routerInterface.encodeFunctionResult('WETH', [config.weth ?? MAINNET.pancake.wbnb]);
+        }
+        if (selector === routerInterface.getFunction('getAmountsOut')!.selector) {
+          const [amountIn] = routerInterface.decodeFunctionData('getAmountsOut', data);
+          const out = config.amountsOut[to];
+          return routerInterface.encodeFunctionResult('getAmountsOut', [[amountIn, out ?? 0n]]);
+        }
+      }
+      if (selector === factoryInterface.getFunction('getPair')!.selector) {
+        const [, pathOut] = factoryInterface.decodeFunctionData('getPair', data);
+        const found = config.pairs[`${to}:${String(pathOut).toLowerCase()}`];
+        return factoryInterface.encodeFunctionResult('getPair', [found?.pair ?? '0x0000000000000000000000000000000000000000']);
+      }
+      if (selector === pairInterface.getFunction('getReserves')!.selector) {
+        const pair = Object.values(config.pairs).find(p => p.pair.toLowerCase() === to);
+        if (!pair) throw new Error('unknown pair');
+        return pairInterface.encodeFunctionResult('getReserves', [pair.reserve0, pair.reserve1, 0]);
+      }
+      if (selector === pairInterface.getFunction('token0')!.selector) {
+        const pair = Object.values(config.pairs).find(p => p.pair.toLowerCase() === to);
+        if (!pair) throw new Error('unknown pair');
+        return pairInterface.encodeFunctionResult('token0', [pair.token0]);
+      }
+      if (selector === erc20Interface.getFunction('allowance')!.selector) {
+        return erc20Interface.encodeFunctionResult('allowance', [config.allowance ?? 0n]);
+      }
+      throw new Error(`unexpected eth_call to ${to} selector ${selector}`);
+    };
+    return {
+      async call(method: string, params: any[]) {
+        return call(method, params);
+      },
+      async batch(calls: any[]) {
+        return Promise.all(calls.map(c => call(c.method, c.params).then(result => ({ result }))));
+      },
+    } as unknown as RpcClient;
+  }
+
+  it('quotes across every verified DEX and returns the highest output first', async () => {
+    const [pancake, biswap, apeswap] = dexesForChain(56);
+    const usdtLower = USDT.address.toLowerCase();
+    const pairP = '0x0000000000000000000000000000000000000011';
+    const pairB = '0x0000000000000000000000000000000000000012';
+    const pairA = '0x0000000000000000000000000000000000000013';
+    const amountIn = 10n ** 18n;
+    const rpc = multiDexRpc({
+      factoryRouters: {
+        [pancake.factory]: pancake.router,
+        [biswap.factory]: biswap.router,
+        [apeswap.factory]: apeswap.router,
+      },
+      pairs: {
+        [`${pancake.factory.toLowerCase()}:${usdtLower}`]: {
+          pair: pairP,
+          token0: MAINNET.pancake.wbnb,
+          reserve0: 1000n * 10n ** 18n,
+          reserve1: 1000n * 10n ** 18n,
+        },
+        [`${biswap.factory.toLowerCase()}:${usdtLower}`]: {
+          pair: pairB,
+          token0: MAINNET.pancake.wbnb,
+          reserve0: 1000n * 10n ** 18n,
+          reserve1: 1000n * 10n ** 18n,
+        },
+        [`${apeswap.factory.toLowerCase()}:${usdtLower}`]: {
+          pair: pairA,
+          token0: USDT.address,
+          reserve0: 1000n * 10n ** 18n,
+          reserve1: 1000n * 10n ** 18n,
+        },
+      },
+      amountsOut: {
+        [pancake.router.toLowerCase()]: 600n * 10n ** 18n,
+        [biswap.router.toLowerCase()]: 605n * 10n ** 18n,
+        [apeswap.router.toLowerCase()]: 598n * 10n ** 18n,
+      },
+    });
+    const quotes = await getQuotes({
+      rpc,
+      chain: MAINNET,
+      tokenIn: NATIVE,
+      tokenOut: USDT,
+      amountIn,
+      owner: OWNER,
+      slippageBps: 50,
+    });
+    expect(quotes.map(q => q.dexId)).toEqual(['biswap-v2', 'pancakeswap-v2', 'apeswap-v2']);
+    expect(quotes[0].amountOut).toBe(605n * 10n ** 18n);
+    expect(quotes[0].router).toBe(biswap.router);
+    expect(quotes[0].dexName).toBe('BiSwap V2');
+    expect(quotes[0].protocolFeeBps).toBe(10);
+    // SushiSwap had no pool and was skipped.
+    expect(quotes.some(q => q.dexId === 'sushiswap-bsc')).toBe(false);
+
+    const best = await getBest({
+      rpc,
+      chain: MAINNET,
+      tokenIn: NATIVE,
+      tokenOut: USDT,
+      amountIn,
+      owner: OWNER,
+      slippageBps: 50,
+    });
+    expect(best.dexId).toBe('biswap-v2');
+
+    const locked = await getForDex(
+      { rpc, chain: MAINNET, tokenIn: NATIVE, tokenOut: USDT, amountIn, owner: OWNER, slippageBps: 50 },
+      'apeswap-v2',
+    );
+    expect(locked.router).toBe(apeswap.router);
+    expect(locked.dexId).toBe('apeswap-v2');
+  });
+
+  it('approves and swaps through the router of the selected DEX quote', async () => {
+    const biswap = dexesForChain(56)[1];
+    const quoted = {
+      ...({
+        tokenIn: USDT,
+        tokenOut: NATIVE,
+        amountIn: 100n * 10n ** 18n,
+        amountOut: 10n ** 18n,
+        minOut: 99n * 10n ** 17n,
+        priceImpactBps: 10,
+        reserveIn: 10n ** 24n,
+        path: [USDT.address.toLowerCase(), MAINNET.pancake.wbnb] as [string, string],
+        pairAddress: '0x0000000000000000000000000000000000000012',
+        needsApproval: true,
+        allowance: 0n,
+        slippageBps: 50,
+        protocolFeeBps: biswap.feeBps,
+        quotedAt: 1,
+        router: biswap.router,
+        dexId: biswap.id,
+        dexName: biswap.name,
+      } as SwapQuote),
+    };
+    const approval = buildApprovalRequest(MAINNET, USDT, quoted.amountIn, quoted.router);
+    const parsedApproval = erc20Interface.parseTransaction({ data: approval.data });
+    expect(parsedApproval?.args[0]).toBe(biswap.router);
+    expect(parsedApproval?.args[1]).toBe(quoted.amountIn);
+    const swap = buildSwapRequest(MAINNET, quoted, OWNER, 1_800_000_000);
+    expect(swap.to).toBe(biswap.router);
+    expect(swap.value).toBe(0n);
+  });
+
+  it('rejects an unknown DEX id', async () => {
+    const rpc = multiDexRpc({ factoryRouters: {}, pairs: {}, amountsOut: {} });
+    await expect(
+      getForDex(
+        { rpc, chain: MAINNET, tokenIn: NATIVE, tokenOut: USDT, amountIn: 1n, owner: OWNER, slippageBps: 50 },
+        'not-a-dex',
+      ),
+    ).rejects.toThrow(/not available/);
   });
 });

@@ -241,6 +241,13 @@ export function SettingsScreen() {
             value={s.showFiat}
             onValueChange={v => updateSettings({ showFiat: v })}
           />
+          <ToggleRow
+            title="On-chain pool prices"
+            subtitle="If no market price exists, derive a price from DEX pool reserves — no liquidity minimum. Shallow pools (< $1,000) are marked and excluded from your total."
+            value={s.showOnchainPrices}
+            onValueChange={v => updateSettings({ showOnchainPrices: v })}
+            testID="onchain-prices-toggle"
+          />
           <Divider />
           <ListRow
             icon="coins"
@@ -287,7 +294,7 @@ export function SettingsScreen() {
           <Divider />
           <ToggleRow
             title="Load real coin logos"
-            subtitle="Resolve real logos by contract address from the public PancakeSwap token list and Trust Wallet assets. Off = locally drawn monogram badges only."
+            subtitle="Resolve logos by contract address from public token registries (PancakeSwap, Trust Wallet, CoinGecko, ApeSwap, SushiSwap) over allowlisted hosts. Off = locally drawn monogram badges only."
             value={s.showCoinLogos}
             onValueChange={v => updateSettings({ showCoinLogos: v })}
             testID="coin-logos-toggle"

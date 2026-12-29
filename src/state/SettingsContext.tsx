@@ -49,6 +49,10 @@ export interface AppSettings {
   logoStyle: LogoStyle;
   /** Load real coin logos from public token registries by contract address. */
   showCoinLogos: boolean;
+  /** Derive prices from on-chain DEX pool reserves when no market price is available. */
+  showOnchainPrices: boolean;
+  /** tokenKey (chainId:lowercaseAddress) → true hides a detected incoming token. */
+  dismissedIncoming: Record<string, boolean>;
   /** tokenKey → private custom https logo URL (stored only on this device). */
   logoUrls: Record<string, string>;
   /** Accent and surface colour design used across the app and dashboard. */
@@ -71,6 +75,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   slippageBps: 50,
   logoStyle: DEFAULT_LOGO_STYLE,
   showCoinLogos: true,
+  showOnchainPrices: true,
+  dismissedIncoming: {},
   logoUrls: {},
   palette: DEFAULT_PALETTE,
   dashboardDesign: DEFAULT_DASHBOARD_DESIGN,
@@ -122,6 +128,25 @@ export function cleanLogoUrls(raw: unknown): Record<string, string> {
   return out;
 }
 
+export function cleanDismissedIncoming(raw: unknown): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  let count = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 500) {
+      break;
+    }
+    if (value !== true || !/^(56|97):0x[0-9a-f]{40}$/i.test(key)) {
+      continue;
+    }
+    out[`${key.split(':')[0]}:${key.slice(key.indexOf(':') + 1).toLowerCase()}`] = true;
+    count += 1;
+  }
+  return out;
+}
+
 export function normalizeSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
   const merged: AppSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
   if (merged.network !== 'mainnet' && merged.network !== 'testnet') {
@@ -154,6 +179,10 @@ export function normalizeSettings(raw: Partial<AppSettings> | null | undefined):
   if (typeof merged.showCoinLogos !== 'boolean') {
     merged.showCoinLogos = true;
   }
+  if (typeof merged.showOnchainPrices !== 'boolean') {
+    merged.showOnchainPrices = true;
+  }
+  merged.dismissedIncoming = cleanDismissedIncoming(merged.dismissedIncoming);
   merged.logoUrls = cleanLogoUrls(merged.logoUrls);
   if (!PALETTE_IDS.includes(merged.palette)) {
     merged.palette = DEFAULT_PALETTE;

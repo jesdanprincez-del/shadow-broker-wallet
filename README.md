@@ -3,11 +3,11 @@
 A self-custody Android wallet for **BNB Smart Chain** (mainnet chain 56 and testnet chain 97), built with React Native + TypeScript.
 Keys are generated or imported on the device, encrypted at rest, and every transaction is signed locally. The app talks only to public, keyless endpoints (RPC, price feeds and optional coin-logo registries) and has no backend, no accounts and no telemetry.
 
-> **Status: v1.2.0 — not independently audited.**
+> **Status: v1.3.0 — not independently audited.**
 > This wallet has been built and tested with automated unit tests and a local release build, but it has **not** undergone an independent security audit, nor has every flow been exercised on a physical Android device (see [Device testing checklist](#device-testing-checklist)).
 > **Start on testnet (chain 97) with small amounts.** Never use it as the only copy of a meaningful recovery phrase or private key. Imported private-key accounts are not backed up by a recovery phrase.
 >
-> **Upgrading from v1.0.0:** install over the existing app. The Android package (`com.shadowbroker.wallet`), vault storage keys, encryption AAD and Keystore service names are intentionally unchanged so existing vaults decrypt and migrate automatically to the v2 account schema. Upgrades from v1.1.0 keep accounts, labels, theme choices and settings.
+> **Upgrading from v1.0.0 / v1.1.0 / v1.2.0:** install over the existing app. The Android package (`com.shadowbroker.wallet`), vault storage keys, encryption AAD and Keystore service names are intentionally unchanged so existing vaults decrypt and migrate automatically to the v2 account schema. Upgrades keep accounts, labels, theme choices, custom tokens and settings; new settings default to on.
 
 ---
 
@@ -23,6 +23,8 @@ Keys are generated or imported on the device, encrypted at rest, and every trans
 - [Security model](#security-model)
 - [Backup and recovery](#backup-and-recovery)
 - [Swap verification](#swap-verification)
+- [On-chain price fallback and incoming detection](#on-chain-price-fallback-and-incoming-detection)
+- [Explore directory and Sandbox Swap Lab](#explore-directory-and-sandbox-swap-lab)
 - [Token display precision](#token-display-precision)
 - [Project layout](#project-layout)
 - [Tests](#tests)
@@ -40,33 +42,39 @@ Keys are generated or imported on the device, encrypted at rest, and every trans
 | Multiple accounts | BIP-44 accounts at `m/44'/60'/0'/0/{index}` plus **imported private-key accounts** in the same encrypted vault, each with an editable local label. Labels are stored only on this device and never change the address. Imported keys are not covered by the recovery phrase and can be added from the account sheet or Accounts screen; duplicates are rejected. |
 | Security | Vault encrypted with AES-256-GCM; random 256-bit data key sealed by the Android Keystore (biometric / device credential) **or** wrapped with a 6-digit PIN (PBKDF2-SHA256, 150 000 iterations, plus a random 256-bit pepper stored in the Keystore). HD private keys are derived on demand; imported private keys live only inside the encrypted vault (schema v2) and are decrypted on demand to sign or reveal. v1.0.0 vaults migrate automatically on read. Auto-lock after 2 minutes in the background, `FLAG_SECURE` (no screenshots / recents preview), Android backup disabled. |
 | Networks | BNB Smart Chain mainnet (56) and testnet (97). RPC client with multi-endpoint failover, per-endpoint `eth_chainId` verification, JSON-RPC batching and the chain ID re-checked immediately before every signature. |
-| Dashboard | Wallet name, account selector, address copy, receive QR, native BNB + BEP-20 balances, portfolio value, optional fiat estimates, pull-to-refresh, offline / loading / error states. |
+| Dashboard | Wallet name, account selector, address copy, receive QR, native BNB + BEP-20 balances, portfolio value, optional fiat estimates, pull-to-refresh, offline / loading / error states, incoming-asset review banner, on-chain price notices and pool-price badges. |
 | Tokens | Curated mainnet BEP-20 list plus any token imported by contract address (metadata read on-chain: symbol, name, decimals). Search, hide/show, favourites, per-token display precision. |
-| Coin logos | Real coin logos load by **contract address** from public token registries (PancakeSwap token list and Trust Wallet assets), with automatic fallback to a local monogram badge when a logo is missing, fails to load or is disabled. The **Load real coin logos** switch in Settings turns all automatic remote logo loading off. Each token can also have a **private custom logo URL** (https only) stored only on this device in token details — never uploaded; it takes priority over automatic logos and loads directly from the host you choose. |
+| Coin logos | Real coin logos are merged by **exact contract address** from five public token registries (PancakeSwap, Trust Wallet, CoinGecko, ApeSwap, SushiSwap) with per-source timeout/retry, strict https URL validation, an automatic-logo host allowlist and stale-cache fallback. Symbols are never used to match logos. A local monogram badge is shown when a logo is missing, fails to load or is disabled. The **Load real coin logos** switch in Settings turns all automatic remote logo loading off. Each token can also have a **private custom logo URL** (https only) stored only on this device in token details — never uploaded; it takes priority over automatic logos and loads directly from the host you choose. |
 | Send | Address validation with EIP-55 checksum, QR scan (plain address, EIP-681 `ethereum:` URI, `address=` query), amount entry with exact integer base-unit parsing, gas estimate, explicit confirmation sheet, pending/success/failure tracking. |
 | Receive | Address QR, copy, share, EIP-681 URI. |
-| Swap | PancakeSwap V2 **direct pairs only** via the on-chain router. Router/factory/WBNB verified on-chain (`factory()` / `WETH()`) before use. Quote from live reserves, 0.25 % protocol fee, price impact, slippage tolerance, minimum received, exact-amount ERC-20 approval when needed (never unlimited), gas + fee preview. Shows "Swap unavailable" with the reason instead of simulating success. |
+| Swap | **Multi-DEX direct pairs only** on mainnet: PancakeSwap V2 (0.25 %), BiSwap V2 (0.10 %), ApeSwap V2 (0.20 %) and SushiSwap BSC V2 (0.30 %); testnet uses PancakeSwap V2 testnet. Every router's `factory()` and `WETH()` are verified on-chain (`factory()` / `WETH()`) before it can quote or be approved. All verified sources are quoted and compared (highest output first), a source can be selected manually, and the chosen DEX is locked for the approval and swap refresh. Any non-zero pool reserves are considered; price impact, slippage tolerance, minimum received, exact-amount ERC-20 approval (never unlimited) and gas + fee preview still apply. Shows "Swap unavailable" with the reason instead of simulating success. |
 | Activity | Local, on-device activity journal of transactions sent from this app. Status (`pending` / `confirmed` / `failed`) is fetched from real receipts. Entries open in the explorer. |
+| On-chain price fallback | When no DefiLlama market price exists for a token, the wallet can derive a USD price from the deepest token/WBNB/USDT/USDC/FDUSD pool on verified DEX factories — **with no minimum-liquidity cutoff**. Each derived price is labelled `ON-CHAIN POOL PRICE`, shows its DEX, pool, anchor and reserves on token details, and pools under $1,000 are marked `LOW LIQUIDITY` and excluded from the portfolio total. Controlled by **On-chain pool prices** in Settings. |
+| Incoming asset detection | Native BNB increases are detected between balance polls; recent BEP-20 `Transfer` logs to the active address are scanned in automatically-shrinking block chunks. Unknown tokens are identified on-chain (metadata + live balance) and surfaced in a review banner with a scam warning — **never auto-imported**. The user can Add or Dismiss each one (dismissals persist locally). Contracts whose metadata cannot be decoded are shown as unverified. |
+| Explore | New tab with (1) a curated directory of external BSC dApps/lending/yield/bridge sites opened in the system browser (no WalletConnect, no injected provider, no auto-signing), (2) verified in-app swap sources, (3) on-chain pool discovery across every verified DEX factory for tracked tokens with no liquidity cutoff, and (4) optional, user-triggered GeckoTerminal and DexScreener pool feeds on mainnet, clearly labelled as third-party. |
+| Sandbox Swap Lab | Reachable from Explore → Swap sources. A clearly labelled **local simulator** letting you enter any token labels/decimals and a custom output amount with optional demo USD prices. It mimics the swap receipt UI but makes **no RPC calls, no signatures, no balance changes and no market-value claims** — every receipt is marked `SIMULATED` with `liquidityChecked: false` and `realMarketData: false`. |
 | Appearance / dark mode | **Dark mode is the default.** Switch it on/off with the Dark mode toggle in Settings, choose System / Light / Dark, or use the one-tap sun/moon button in the dashboard header. The full palette (surfaces, inputs, sheets, status bar) follows the selected theme and the choice persists on device. |
 | Logo styles & dashboard colours | Display settings include **five coin logo styles** (Circle, Rounded, Squircle, Ring, Glass), **six colour designs** (Shadow Gold, Lynx Ocean, Royal Violet, Emerald, Sunset Ember, Graphite Mono) that recolour accents, surfaces and the dashboard hero across the whole app, and **four dashboard hero designs** (Classic, Aurora, Grid, Minimal). Every choice is stored locally and survives restarts. |
-| Settings | Network switch, currency, per-token display precision (with "restore native"), dark mode and appearance, coin-logo loading and style, colour design, dashboard design, biometric/PIN unlock mode, PIN change, wallet reset, account management, private-key import, and reveal recovery phrase / private key behind explicit confirmation and re-authentication. Private-key-only wallets hide the recovery-phrase action. |
+| Settings | Network switch, currency, fiat estimates, on-chain pool prices toggle, per-token display precision (with "restore native"), dark mode and appearance, coin-logo loading and style, colour design, dashboard design, biometric/PIN unlock mode, PIN change, wallet reset, account management, private-key import, and reveal recovery phrase / private key behind explicit confirmation and re-authentication. Private-key-only wallets hide the recovery-phrase action. |
 | Design | **SHADOWLYNX WALLET** branding with the original shield + stylised S mark, gold accent, adaptive Android icon, splash screen, dark and light themes, Inter + Space Grotesk typography. Internal identifiers (`com.shadowbroker.wallet`, `com.shadowbroker.wallet.dek`, `com.shadowbroker.wallet.pepper`, `sbw.*` storage keys and v1 AAD strings) are kept for upgrade compatibility with v1.0.0. |
 
-Fiat estimates use [DefiLlama](https://coins.llama.fi) (`coingecko:binancecoin` for BNB) and [open.er-api.com](https://open.er-api.com) FX rates. They are shown for **mainnet only**; on testnet no fiat value is shown. If a price cannot be fetched the UI shows `—` — values are never fabricated.
+Fiat estimates first use [DefiLlama](https://coins.llama.fi) (`coingecko:binancecoin` for BNB) and [open.er-api.com](https://open.er-api.com) FX rates. They are shown for **mainnet only**; on testnet no fiat value is shown. If a token has no market price and **On-chain pool prices** is enabled, the wallet derives a USD price from the deepest token/WBNB/USDT/USDC/FDUSD pool across the verified DEX factories — with **no minimum liquidity requirement**. Such prices are clearly labelled as on-chain pool prices and are manipulable, especially when shallow: pools below $1,000 total liquidity are flagged `LOW LIQUIDITY`, displayed with a warning, and **excluded from the portfolio total**. If neither source yields a price the UI shows `—` — values are never fabricated.
 
-Coin logos are resolved by exact contract address from the [PancakeSwap token list](https://tokens.pancakeswap.finance/pancakeswap-extended.json) and [Trust Wallet assets](https://github.com/trustwallet/assets) (cached public URL map, 24 h), then loaded from the matched image host only when **Load real coin logos** is on. BEP-20 has no standard on-chain logo function; the exact contract address is what prevents a copycat token with the same symbol from inheriting a real token's artwork. Custom logo URLs are stored only in this device's settings and are fetched directly from the URL you enter when that token is displayed. Turning automatic logos off leaves custom URLs working and otherwise shows monogram badges.
+Coin logos are resolved by exact contract address, merged from five public registries — [PancakeSwap](https://tokens.pancakeswap.finance/pancakeswap-extended.json), [Trust Wallet](https://github.com/trustwallet/assets), [CoinGecko](https://tokens.coingecko.com/binance-smart-chain/all.json), [ApeSwap](https://github.com/ApeSwapFinance/apeswap-token-lists) and [SushiSwap](https://github.com/sushiswap/list) — with per-source timeout/retry, strict https validation, an allowlist of automatic logo hosts, and a cached public URL map (24 h) with stale fallback. Images load only when **Load real coin logos** is on. BEP-20 has no standard on-chain logo function; the exact contract address is what prevents a copycat token with the same symbol from inheriting a real token's artwork. Custom logo URLs are stored only in this device's settings and are fetched directly from the URL you enter when that token is displayed. Turning automatic logos off leaves custom URLs working and otherwise shows monogram badges.
 
 ## What is intentionally not included
 
-- **Token creation / deployment.** Creating BEP-20 tokens from the wallet is out of scope for v1.2.0. No token-deployment UI or fee/quota estimate for deployment is shipped. (If it is added later it will live outside normal wallet flows and show real deployment parameters and costs.)
-- **Multi-hop swaps / aggregators.** Only direct PancakeSwap V2 pairs are routed. Swaps that would need two pairs (e.g. token → WBNB → token) are reported as unavailable.
-- **Incoming transaction history.** There is no keyless BSC explorer API that lists an address's full history, so the activity feed lists transactions sent from this wallet only. Received funds update the balance and can be viewed in the explorer.
+- **Token creation / deployment.** Creating BEP-20 tokens from the wallet is out of scope for v1.3.0. No token-deployment UI or fee/quota estimate for deployment is shipped. (If it is added later it will live outside normal wallet flows and show real deployment parameters and costs.)
+- **Multi-hop swaps / aggregators.** Only direct pairs on the verified V2-style DEX routers are routed. Swaps that would need two pairs (e.g. token → WBNB → token) are reported as unavailable.
+- **Full incoming transaction history.** There is no keyless BSC explorer API that lists an address's full history, so the activity feed lists transactions sent from this wallet only. Incoming detection scans a rolling recent window (~1,200 blocks on first scan, then incremental blocks) for BEP-20 `Transfer` logs to the active address and native balance increases between polls; older transfers are not listed.
 - **iOS.** Android only. The `ios/` folder has been removed.
-- **WalletConnect / dApp browser / hardware wallets.**
+- **WalletConnect / injected dApp browser / hardware wallets.** The Explore tab lists external dApp links that open in the system browser; the app never connects to them or signs for them.
 - **ENS-style names.**
-- **Removing an imported private-key account from the vault.** Imported accounts can be renamed but not deleted individually in v1.2.0; resetting the wallet removes everything.
+- **Removing an imported private-key account from the vault.** Imported accounts can be renamed but not deleted individually in v1.3.0; resetting the wallet removes everything.
+- **Real swaps at arbitrary custom output ignoring liquidity.** The Sandbox Swap Lab is explicitly a local simulation; no on-chain transaction can promise or fabricate an arbitrary output or market value.
 - **Uploading logos or using the app as an image host.** Custom logo URLs must be public `https://` image links; local files, `http://`, `data:` and `javascript:` URLs are rejected.
 - **Price alerts, push notifications, widgets.**
+- **Automatic third-party pool feed calls.** GeckoTerminal and DexScreener are contacted only when the user taps Load third-party pools in Explore.
 
 ---
 
@@ -180,32 +188,32 @@ Add these **repository secrets** (Settings → Secrets and variables → Actions
 Publish a release:
 
 ```bash
-git tag -a v1.2.0 -m "SHADOWLYNX WALLET v1.2.0"
+git tag -a v1.3.0 -m "SHADOWLYNX WALLET v1.3.0"
 git push origin main
-git push origin v1.2.0
+git push origin v1.3.0
 ```
 
 See [`docs/RELEASE.md`](docs/RELEASE.md) for the full step-by-step runbook.
 
 ## Release APK URL
 
-The signed `v1.2.0` APK is published on GitHub Releases:
+The signed `v1.3.0` APK is published on GitHub Releases:
 
 ```
-https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.2.0/SHADOWLYNX-WALLET.apk
+https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.3.0/SHADOWLYNX-WALLET.apk
 ```
 
 Checksum file (published next to the APK):
 
 ```
-https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.2.0/SHADOWLYNX-WALLET.apk.sha256
+https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.3.0/SHADOWLYNX-WALLET.apk.sha256
 ```
 
-Release page: <https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/tag/v1.2.0>
+Release page: <https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/tag/v1.3.0>
 
-Signing certificate SHA-256: `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb659e790641beeb` (same release key as v1.0.0/v1.1.0, so v1.2.0 installs as an in-place update). After downloading, verify the checksum with `sha256sum -c SHADOWLYNX-WALLET.apk.sha256` before installing.
+Signing certificate SHA-256: `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb659e790641beeb` (same release key as v1.0.0–v1.2.0, so v1.3.0 installs as an in-place update). After downloading, verify the checksum with `sha256sum -c SHADOWLYNX-WALLET.apk.sha256` before installing.
 
-Previous releases remain available on the [releases page](https://github.com/jesdanprincez-del/shadow-broker-wallet/releases) (v1.0.0 as `SHADOW-BROKER-WALLET.apk`, v1.1.0 as `SHADOWLYNX-WALLET.apk`).
+Previous releases remain available on the [releases page](https://github.com/jesdanprincez-del/shadow-broker-wallet/releases) (v1.0.0 as `SHADOW-BROKER-WALLET.apk`, v1.1.0–v1.3.0 as `SHADOWLYNX-WALLET.apk`).
 
 ---
 
@@ -219,7 +227,7 @@ Full details, threat model and limitations are in [`docs/SECURITY_MODEL.md`](doc
   - *Device authentication mode (default when available):* the DEK is stored in the Android Keystore via `react-native-keychain` with `ACCESS_CONTROL.BIOMETRY_ANY_OR_DEVICE_PASSCODE` and `ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY`, preferring `SECURE_HARDWARE`. Every unlock prompts for biometrics or the device PIN/pattern.
   - *App PIN mode:* the DEK is wrapped with an AES-256-GCM key derived from the 6-digit PIN using PBKDF2-SHA256 (150 000 iterations) and a random 256-bit pepper stored in the Keystore. The wrapped DEK is kept in AsyncStorage; only the pepper is hardware-protected.
 - **Auto-lock.** The vault re-locks after 2 minutes in the background; keys are dropped from memory on lock.
-- **Network requests for logos (opt-out).** When Load real coin logos is on, the app fetches the public PancakeSwap token list (cached 24 h in app settings storage — public logo URLs only), then images from the token list/Trust Wallet asset host. These hosts see your IP address, like any RPC or price request. Turning the switch off stops automatic fetches; a custom logo URL loads only for that token from the host you chose. Logo URLs are never sent to RPC nodes, price feeds or any project server.
+- **Network requests for logos (opt-out).** When Load real coin logos is on, the app fetches five public token lists (PancakeSwap, Trust Wallet, CoinGecko, ApeSwap, SushiSwap; cached 24 h in app settings storage — public logo URLs only), then images only from allowlisted hosts. These hosts see your IP address, like any RPC or price request. Turning the switch off stops automatic fetches; a custom logo URL loads only for that token from the host you chose. Logo URLs are never sent to RPC nodes, price feeds or any project server. Incoming scanning sends `eth_getLogs` queries for Transfer events to the active address to RPC providers (which already see the address); Explore's third-party pool feeds contact GeckoTerminal/DexScreener only after an explicit tap.
 - **v1.0.0 compatibility.** Vault AAD (`shadow-broker-wallet:vault:v1`, `shadow-broker-wallet:dek-wrap:v1`), AsyncStorage keys (`sbw.vault.v1`, `sbw.vault.meta.v1`, `sbw.settings.v1`, …) and Keystore services (`com.shadowbroker.wallet.dek`, `com.shadowbroker.wallet.pepper`) are unchanged. On read, a v1 payload is upgraded in memory to v2 (`id`, `kind`, `activeAccountId`, optional `mnemonic: null`); the old default wallet name becomes `SHADOWLYNX WALLET`, custom names are preserved.
 - **Transaction safety.** Amounts are exact `bigint` base units end-to-end. Legacy (type-0) BSC transactions are signed locally with the chain ID; the RPC's `eth_chainId` is re-checked right before signing. The send and swap flows show a confirmation sheet with recipient, amount and maximum fee before signing.
 - **No secrets in logs, tests or repository.** Logging statements never include the mnemonic, private keys, PINs or DEK material. Unit tests use only public BIP-39 test vectors and mocked storage/Keychain.
@@ -240,15 +248,28 @@ More in [`docs/BACKUP.md`](docs/BACKUP.md).
 
 ## Swap verification
 
-Swaps execute on the PancakeSwap V2 router for the selected chain:
+Swaps execute through verified V2-compatible DEX routers for the selected chain. Each router is verified on-chain (`factory()` and `WETH()` must match the configured factory and WBNB) before it can quote, be approved or be used to swap.
 
-| | Mainnet (56) | Testnet (97) |
-| --- | --- | --- |
-| Router | `0x10ED43C718714eb63d5aA57B78B54704E256024E` | `0xD99D1c33F9fC3444f8101754aBC46c52416550D1` |
-| Factory | `0xca143ce32fe78f1f7019d7d551a6402fc5350c73` | `0x6725f303b657a9451d8ba641348b6761a6cc7a17` |
-| WBNB | `0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c` | `0xae13d989dac2f0debff460ac112a837c89baa7cd` |
+| DEX | Chain | Router | Factory | Fee |
+| --- | --- | --- | --- | --- |
+| PancakeSwap V2 | 56 / 97 | `0x10ED43C718714eb63d5aA57B78B54704E256024E` (mainnet) · `0xD99D1c33F9fC3444f8101754aBC46c52416550D1` (testnet) | `0xca143ce32fe78f1f7019d7d551a6402fc5350c73` (mainnet) · `0x6725f303b657a9451d8ba641348b6761a6cc7a17` (testnet) | 0.25 % |
+| BiSwap V2 | 56 | `0x3a6d8cA21D1CF76F653A67577FA0D27453350dD8` | `0x858E3312ed3A876947EA49d572A7C42DE08af7EE` | 0.10 % |
+| ApeSwap V2 | 56 | `0xC0788A3aD43d79aa53B09c2EaCc313A787d1d607` | `0x0841BD0B734E4F5853f0dD8d7Ea041c241fb0Da6` | 0.20 % |
+| SushiSwap BSC | 56 | `0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506` | `0xc35DADB65012eC5796536bD9864eD8773aBc74C4` | 0.30 % |
 
-Before requesting a quote, the app calls `factory()` and `WETH()` on the router and compares them with the expected addresses; a mismatch makes swaps unavailable. Quotes come from the pair's `getReserves()` and the router's `getAmountsOut()` for the direct path. Price impact is `amountIn / (reserveIn + amountIn)`; a warning is shown at ≥ 3 % and the Review button is disabled at ≥ 10 %. Slippage is selectable (default 0.5 %), and `minOut` is rounded down. ERC-20 swaps approve exactly `amountIn` (never unlimited). No swap is ever simulated as successful: if the pair does not exist, has no liquidity, or the RPC fails, the UI says the swap is unavailable.
+Mainnet WBNB is `0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c`; testnet WBNB is `0xae13d989dac2f0debff460ac112a837c89baa7cd`.
+
+Quotes come from the pair's `getReserves()` and the router's `getAmountsOut()` for the direct path. The app compares all verified sources (and lets the user pick one manually); the selected `dexId` is locked during execution refresh so the approval spender and swap router can never drift apart. Any non-zero reserves can be quoted, but price impact guards remain: `amountIn / (reserveIn + amountIn)` shows a warning at ≥ 3 % and disables Review at ≥ 10 %. Slippage is selectable (default 0.5 %), and `minOut` is rounded down. ERC-20 swaps approve exactly `amountIn` to the selected verified router — never unlimited. No swap is ever simulated as successful: if the pair does not exist, has no liquidity, or the RPC fails, the UI says the swap is unavailable. The Sandbox Swap Lab is separate, labelled `SIMULATED`, and never builds or sends transactions.
+
+## On-chain price fallback and incoming detection
+
+- **Prices from contract pools:** for tokens missing from DefiLlama, the wallet queries `getPair` on every verified factory for WBNB, USDT, USDC and FDUSD anchors, reads `token0`/`token1`/`getReserves`, and picks the candidate with the deepest anchor-side reserve. Stablecoins are anchored at $1 when no market rate exists; WBNB can be bootstrapped from a stable pool. There is **no minimum-liquidity cutoff** — even a 1-wei pool yields a displayed price — but every on-chain price shows `ON-CHAIN POOL PRICE`, its DEX/pool/anchor details on the token screen, and `LOW LIQUIDITY` when total pool liquidity is below $1,000. Low-liquidity prices are excluded from the portfolio total because anyone can create a tiny pool at an arbitrary ratio. Turn the feature off in Settings → Display & currency.
+- **Incoming assets:** native BNB increases between polls surface a dismissible receipt card. BEP-20 arrivals are found by scanning recent `Transfer` logs with the active address as recipient topic in 400-block chunks (shrinking on RPC range errors), then reading each unknown token's metadata and live balance. Results appear under **Incoming activity** with an unsolicited-token/scam warning and Add/Dismiss actions. Nothing is auto-imported; dismissed contract keys persist in local settings. Detection is best-effort and may miss transfers outside the scanned window or if the RPC rejects `eth_getLogs`.
+
+## Explore directory and Sandbox Swap Lab
+
+- **Explore tab:** external dApp directory (PancakeSwap, BiSwap, ApeSwap, SushiSwap, THENA, DODO, Wombat, Venus, Alpaca, Beefy, Belt and more), verified in-app swap-source cards, on-chain pool discovery across all verified factories for tracked tokens (no liquidity cutoff, sorted by known USD liquidity), and an optional **Load third-party pools** action that contacts GeckoTerminal and DexScreener from the device. DApp and pool links open in the system browser; the app never injects a provider or signs on behalf of a dApp.
+- **Sandbox Swap Lab (Explore → Swap sources):** a local simulator with no RPC, wallet, signing or balance access. You define input/output token symbols, decimals and optional demo USD prices, and type the exact custom output amount. `buildSandboxSwap` computes a receipt purely from those typed numbers, marks it `simulated: true`, `liquidityChecked: false`, `realMarketData: false`, and the UI labels every value as simulated. It exists to satisfy the custom-output interface request without pretending that an illiquid or fabricated token has real market value.
 
 ## Token display precision
 
@@ -261,11 +282,12 @@ Each token has a display precision between 0 and its native decimals (default: n
 ```
 App.tsx                     root providers, navigation shell
 index.js                    polyfill imports (CSPRNG, text encoding) before app
-src/core/                   chain-agnostic logic: chains, rpc, evm, swap, prices,
+src/core/                   chain-agnostic logic: chains, rpc, evm, swap, dexes, prices,
+                            poolPrices, pools, externalPools, incoming, sandbox, dapps,
                             wallet, vault, storage, tokens, logos, precision, validation
 src/core/__tests__/         Jest unit tests
 src/state/                  React contexts (settings, wallet, activity, chain data, …)
-src/screens/                13 screens (onboarding, lock, dashboard, send, swap, …)
+src/screens/                15 screens (onboarding, lock, dashboard, send, swap, explore, sandbox, …)
 src/components/             UI primitives, icons, QR scanner, logo
 src/theme/                  dark/light palettes and typography
 android/                    native Android project (package com.shadowbroker.wallet)
@@ -286,13 +308,14 @@ The suite covers:
 
 - BIP-39/BIP-44 wallet generation, validation and derivation against public test vectors (including `HDNodeWallet.fromPhrase` cross-checks),
 - raw private-key validation, normalisation, address derivation and account ids,
-- coin-logo URL validation, contract-address registry parsing, Trust Wallet URL construction and candidate priority/fallback (custom → token list → Trust Wallet),
+- coin-logo URL validation (including host allowlist and private/reserved host rejection), multi-source registry merging, retry/partial-failure behaviour, Trust Wallet URL construction and candidate priority/fallback (custom → token list → Trust Wallet),
+- multi-DEX quoting across verified sources, router verification, locked-DEX approvals/swaps, on-chain reserve pricing (tiny pools, low-liquidity flags, stable/WBNB anchors), pool discovery, external pool parsers, incoming Transfer-log parsing/scanning/identification, dApp URL validation, and the sandbox simulator,
 - vault schema v2: v1.0.0 → v2 migration, private-key-only and mixed vaults, duplicate/invalid key rejection, encrypted storage without plaintext key leaks, dark-mode defaults / appearance normalisation, and palette / logo-style / dashboard-design settings,
 - address validation (EIP-55 checksums), QR payload extraction, explorer URLs and chain IDs,
 - exact base-unit parsing and display precision formatting, dust handling, slippage `minOut`, price impact and fiat formatting,
 - RPC failover, chain mismatch rejection, retryable vs deterministic errors and JSON-RPC batches (mocked `fetch`),
-- PancakeSwap V2 quote, router verification, approval logic, swap transaction encoding and price-impact thresholds (mocked RPC),
-- vault AES-256-GCM round-trips, tamper detection, PIN mode, biometric/Keystore mode, mode switching and reset (in-memory AsyncStorage/Keychain doubles, public test phrase only).
+- V2 swap quote, multi-DEX router verification, approval logic, swap transaction encoding and price-impact thresholds (mocked RPC),
+- vault AES-256-GCM round-trips, tamper detection, PIN mode, biometric/Keystore mode, mode switching and reset (in-memory AsyncStorage/Keychain doubles, public test phrase only). 154 tests across 15 suites; the new v1.3.0 modules are unit-tested with mocked RPC/fetch and have not been runtime-tested on a device.
 
 No test touches the network, a real device keystore, or a real wallet.
 
@@ -305,7 +328,7 @@ These flows rely on native modules or hardware and **must be verified on a physi
 - [ ] Onboarding → **Import private key** with a throwaway testnet key: address preview matches, private-key-only wallet hides Reveal recovery phrase, and the account can send/swap and reveal its key after re-authentication.
 - [ ] Import a second private key into an existing wallet (Accounts → Import private key and the dashboard account sheet); verify the IMPORTED badge, duplicate-key rejection, custom label rename, and that the recovery phrase does not restore the imported account.
 - [ ] Import an invalid/short private key and confirm it is rejected before any vault write; confirm the private key is never shown in logs or plaintext storage.
-- [ ] Upgrade-install v1.2.0 over a v1.1.0 install: accounts, labels, balances, dark-mode setting and custom tokens remain; v1.0.0 → v1.2.0 upgrade should also still unlock and migrate to v2.
+- [ ] Upgrade-install v1.3.0 over a v1.2.0 install: accounts, labels, balances, dark-mode setting and custom tokens remain; a v1.0.0 → v1.3.0 upgrade should also still unlock and migrate to v2.
 - [ ] Biometric unlock prompt appears and unlocks; cancelling it fails cleanly. Repeat with device PIN fallback.
 - [ ] App PIN mode: create, lock/unlock, wrong PIN rejected, change PIN, switch to biometric mode and back.
 - [ ] Auto-lock after 2 minutes in background; screenshots are blocked (`FLAG_SECURE`).
@@ -315,7 +338,13 @@ These flows rely on native modules or hardware and **must be verified on a physi
 - [ ] Offline / airplane mode: balance and send show error states, no fake data; swap says unavailable.
 - [ ] Switch mainnet ↔ testnet: ribbon/badge, explorer links, fiat hidden on testnet.
 - [ ] Dark mode is selected by default on a fresh install; the dashboard sun/moon button toggles dark/light; Settings → Dark mode and Appearance (System/Light/Dark) stay in sync and persist across restarts; check sheets, inputs and status bar in both themes; long labels, small screens.
-- [ ] Coin logos: on mainnet, real logos appear for curated tokens and an imported token when available; verify fallback monogram when offline or when Load real coin logos is off; verify a copycat contract with the same symbol does NOT get the original logo.
+- [ ] Coin logos: on mainnet, real logos appear for curated tokens and an imported token when available across the merged sources; verify fallback monogram when offline or when Load real coin logos is off; verify a copycat contract with the same symbol does NOT get the original logo; test partial source failure (e.g. airplane-mode mid-load).
+- [ ] Multi-DEX swap on mainnet: compare quotes across PancakeSwap/BiSwap/ApeSwap/SushiSwap, select a source, approve an ERC-20 exactly to that router, confirm the executed router matches, and verify extreme price impact (≥10 %) still blocks Review.
+- [ ] On-chain prices: find or deploy a tracked token without a market price, confirm a tiny pool still yields a labelled price, confirm < $1,000 pools show LOW LIQUIDITY and are excluded from the total, and toggle On-chain pool prices off.
+- [ ] Incoming detection: send an unknown BEP-20 token and tBNB/BNB to the active address; confirm the review banner appears with warning, Add/Dismiss work and persist, nothing is auto-imported, and dismissed keys do not reappear.
+- [ ] Explore: open external dApp links in the browser, load on-chain pools, load third-party pools on mainnet, verify links are https and errors degrade gracefully.
+- [ ] Sandbox Swap Lab: simulate arbitrary token labels/decimals and custom output; confirm receipts are marked SIMULATED, no RPC/signing occurs, no balances change, and no real-market claims are shown.
+- [ ] Before release: verify the multi-source logo cache and the new on-chain pool pricing/incoming scan are not battery- or network-abusive on a real device.
 - [ ] Private logo URL: enter an https image URL in Token details → Coin logo, confirm the preview changes, persists after restart, is stored only locally, rejects http:// / javascript: / data: URLs, and can be removed.
 - [ ] Logo styles (Circle, Rounded, Squircle, Ring, Glass) visibly change token icons across dashboard, send, swap, receive and details, with no clipping at 24–58 px sizes.
 - [ ] Colour designs (Shadow Gold, Lynx Ocean, Royal Violet, Emerald, Sunset Ember, Graphite Mono) recolour both dark and light themes and the dashboard hero; contrast stays readable in sheets, inputs, pills and quick actions.
@@ -326,17 +355,20 @@ These flows rely on native modules or hardware and **must be verified on a physi
 ## Known limitations
 
 - Not audited. Treat as beta software; see the warning at the top.
-- Swap coverage is limited to direct PancakeSwap V2 pairs.
+- Swap coverage is limited to direct pairs on the verified V2-style routers; multi-hop routing and aggregators are not implemented.
+- On-chain pool prices are manipulable, especially in shallow pools; they are best-effort display data, flagged when under $1,000 and excluded from the total. Anyone can create a pool at an arbitrary ratio, so a displayed on-chain price does not make a token valuable.
+- Incoming detection is best-effort and windowed; it cannot prove an asset is safe, and unsolicited tokens may be scams. Never approve or trade unknown tokens.
+- The Sandbox Swap Lab is a simulation only: custom output amounts and demo prices have no on-chain or market meaning.
 - Activity history only contains sends made from this device; cleared app data or a new install loses it.
-- Prices come from a third-party public API (DefiLlama, open.er-api.com) and can be stale or missing.
+- Prices come from third-party public APIs (DefiLlama, open.er-api.com) or on-chain DEX pool reserves, and can be stale, missing or manipulated. Third-party pool feeds (GeckoTerminal, DexScreener) are optional, user-triggered and never used for transaction math.
 - Public RPC endpoints can rate-limit or change; the client rotates and reports failures, but availability is not guaranteed.
 - A 6-digit app PIN without the device's hardware keystore (e.g. rooted device, extracted data) is only as strong as PBKDF2 + the Keystore pepper.
 - On rooted/compromised devices, or devices without a secure lock screen, security guarantees are reduced or the app may refuse device-auth mode.
-- Token creation, multi-hop swaps, incoming history, removing individual imported accounts, and iOS are not implemented (see above).
+- Token creation, multi-hop swaps, full incoming history, removing individual imported accounts, and iOS are not implemented (see above).
 - Imported private keys are only as safe as your device and your offline backup; the app does not print or back up private keys for you.
 - Coin logos are remote images from third-party public registries/hosts (and custom URLs you choose). A logo is cosmetic only and never proves a token is legitimate; always verify the contract address.
 - BEP-20 has no standard on-chain logo method, so automatic logos come from public token lists matched by contract address rather than read from the token contract itself.
-- Loading coin logos sends requests to public logo hosts, which can see your IP address; turn Load real coin logos off if you prefer monogram badges.
+- Loading coin logos sends requests to multiple public registries and logo hosts, which can see your IP address; turn Load real coin logos off if you prefer monogram badges. Loading third-party pools explicitly contacts GeckoTerminal and DexScreener from your device.
 
 ## Licences and attribution
 

@@ -1,6 +1,6 @@
 {
   "name": "shadowlynx-wallet",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "scripts": {
     "android": "react-native run-android",
@@ -53,6 +53,6 @@
   "engines": {
     "node": ">=22.11.0"
   },
-  "description": "SHADOWLYNX WALLET — self-custody BNB Smart Chain wallet for Android",
+  "description": "SHADOWLYNX WALLET \u2014 self-custody BNB Smart Chain wallet for Android",
   "license": "UNLICENSED"
 }

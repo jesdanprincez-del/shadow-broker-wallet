@@ -1,4 +1,4 @@
-import { cleanLogoUrls, DEFAULT_SETTINGS, normalizeSettings } from '../SettingsContext';
+import { cleanDismissedIncoming, cleanLogoUrls, DEFAULT_SETTINGS, normalizeSettings } from '../SettingsContext';
 
 describe('appearance, logo and dashboard settings', () => {
   it('defaults to dark mode, automatic coin logos and the original designs', () => {
@@ -58,5 +58,32 @@ describe('appearance, logo and dashboard settings', () => {
     expect(cleanLogoUrls(null)).toEqual({});
     expect(cleanLogoUrls({})).toEqual({});
     expect(normalizeSettings({ logoUrls: { '56:0xdead': 'ftp://x/y.png' } as never }).logoUrls).toEqual({});
+  });
+});
+
+describe('on-chain prices and incoming-token settings', () => {
+  it('defaults on-chain pool prices on and normalizes invalid values', () => {
+    expect(DEFAULT_SETTINGS.showOnchainPrices).toBe(true);
+    expect(normalizeSettings(null).showOnchainPrices).toBe(true);
+    expect(normalizeSettings({ showOnchainPrices: false }).showOnchainPrices).toBe(false);
+    expect(normalizeSettings({ showOnchainPrices: 'no' as never }).showOnchainPrices).toBe(true);
+    expect(DEFAULT_SETTINGS.dismissedIncoming).toEqual({});
+  });
+
+  it('keeps only valid dismissed incoming token keys', () => {
+    expect(
+      cleanDismissedIncoming({
+        '56:0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82': true,
+        '97:0xABCDEFabcdefABCDEFabcdefABCDEFabcdefABCD': true,
+        '56:0xdead': true,
+        '56:native': true,
+        '1:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82': true,
+        '56:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82': false,
+      }),
+    ).toEqual({
+      '56:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82': true,
+      '97:0xabcdefabcdefabcdefabcdefabcdefabcdefabcd': true,
+    });
+    expect(cleanDismissedIncoming(null)).toEqual({});
   });
 });
