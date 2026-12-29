@@ -3,11 +3,11 @@
 A self-custody Android wallet for **BNB Smart Chain** (mainnet chain 56 and testnet chain 97), built with React Native + TypeScript.
 Keys are generated or imported on the device, encrypted at rest, and every transaction is signed locally. The app talks only to public, keyless endpoints (RPC, price feeds and optional coin-logo registries) and has no backend, no accounts and no telemetry.
 
-> **Status: v1.6.0 — not independently audited.**
+> **Status: v1.7.0 — not independently audited.**
 > This wallet has been built and tested with automated unit tests and a local release build, but it has **not** undergone an independent security audit, nor has every flow been exercised on a physical Android device (see [Device testing checklist](#device-testing-checklist)).
 > **Start on testnet (chain 97) with small amounts.** Never use it as the only copy of a meaningful recovery phrase or private key. Imported private-key accounts are not backed up by a recovery phrase.
 >
-> **Upgrading from v1.0.0–v1.5.0:** install over the existing app. The Android package (`com.shadowbroker.wallet`), vault storage keys, encryption AAD and Keystore service names are intentionally unchanged so existing vaults decrypt and migrate automatically to the v2 account schema. Upgrades keep accounts, labels, theme choices, custom tokens and settings; new settings default to on.
+> **Upgrading from v1.0.0–v1.6.0:** install over the existing app. The Android package (`com.shadowbroker.wallet`), vault storage keys, encryption AAD and Keystore service names are intentionally unchanged so existing vaults decrypt and migrate automatically to the v2 account schema. Upgrades keep accounts, labels, theme choices, custom tokens and settings; new settings default to on.
 
 ---
 
@@ -40,9 +40,9 @@ Keys are generated or imported on the device, encrypted at rest, and every trans
 | --- | --- |
 | Wallet creation / import | Create a new 12- or 24-word BIP-39 recovery phrase with secure randomness, import an existing 12/15/18/21/24-word phrase, or **import a raw private key** (64 hex characters, optional `0x`) as a private-key-only wallet with an optional local label. Mnemonic checksums and private-key format are validated before anything is stored, and the derived address is previewed before saving. |
 | Multiple accounts | BIP-44 accounts at `m/44'/60'/0'/0/{index}` plus **imported private-key accounts** in the same encrypted vault, each with an editable local label. Labels are stored only on this device and never change the address. Imported keys are not covered by the recovery phrase and can be added from the account sheet or Accounts screen; duplicates are rejected. |
-| Security | Vault encrypted with AES-256-GCM; random 256-bit data key sealed by the Android Keystore (biometric / device credential) **or** wrapped with a 6-digit PIN (PBKDF2-SHA256, 150 000 iterations, plus a random 256-bit pepper stored in the Keystore). HD private keys are derived on demand; imported private keys live only inside the encrypted vault (schema v2) and are decrypted on demand to sign or reveal. v1.0.0 vaults migrate automatically on read. Auto-lock after 2 minutes in the background, `FLAG_SECURE` (no screenshots / recents preview), Android backup disabled. |
+| Security | Vault encrypted with AES-256-GCM; random 256-bit data key sealed by the Android Keystore (biometric / device credential) **or** wrapped with a 6-digit PIN (PBKDF2-SHA256, 150 000 iterations, plus a random 256-bit pepper stored in the Keystore). The same PBKDF2 parameters and vault format are preserved; key derivation yields to the UI thread so the lock screen shows progress instead of freezing. HD private keys are derived on demand; imported private keys live only inside the encrypted vault (schema v2) and are decrypted on demand to sign or reveal. v1.0.0 vaults migrate automatically on read. Auto-lock after 2 minutes in the background, `FLAG_SECURE` (no screenshots / recents preview), Android backup disabled. |
 | Networks | BNB Smart Chain mainnet (56) and testnet (97). RPC client with eight mainnet public endpoints, multi-endpoint failover, per-endpoint `eth_chainId` verification, chunked JSON-RPC batching with rotation when a provider rate-limits a whole batch, all-endpoint reads for time-sensitive allowance/receipt polling and the chain ID re-checked immediately before every signature. |
-| Dashboard | Wallet name, account selector, address copy, receive QR, native BNB + BEP-20 balances, portfolio value, optional fiat estimates, pull-to-refresh, offline / loading / error states, incoming-asset review banner, on-chain price notices and pool-price badges. |
+| Dashboard | Wallet name, account selector, address copy, receive QR, native BNB + BEP-20 balances, portfolio value, optional fiat estimates, pull-to-refresh, offline / loading / error states, incoming-asset review banner, on-chain price notices and pool-price badges. Chosen display precision applies to token balances (fixed chosen decimals, grouped thousands, auto-fit for large values). |
 | Tokens | Curated mainnet BEP-20 list plus any token imported by contract address (metadata read on-chain: symbol, name, decimals). Search, hide/show, favourites, per-token display precision with presets or any custom decimal count from 0 to the token's native decimals. |
 | Coin logos | Real coin logos are merged by **exact contract address** from five public token registries (PancakeSwap, Trust Wallet, CoinGecko, ApeSwap, SushiSwap) with per-source timeout/retry, strict https URL validation, an automatic-logo host allowlist and stale-cache fallback. Symbols are never used to match logos. A local monogram badge is shown when a logo is missing, fails to load or is disabled. The **Load real coin logos** switch in Settings turns all automatic remote logo loading off. Each token can also have a **private custom logo URL** (https only) stored only on this device in token details — never uploaded; it takes priority over automatic logos and loads directly from the host you choose. |
 | Send | Address validation with EIP-55 checksum, QR scan (plain address, EIP-681 `ethereum:` URI, `address=` query), amount entry with exact integer base-unit parsing, gas estimate, explicit confirmation sheet, pending/success/failure tracking. |
@@ -55,7 +55,7 @@ Keys are generated or imported on the device, encrypted at rest, and every trans
 | Sandbox Swap Lab | Reachable from Explore → Swap sources. A clearly labelled **local simulator** letting you enter any token labels/decimals and a custom output amount with optional demo USD prices. It mimics the swap receipt UI but makes **no RPC calls, no signatures, no balance changes and no market-value claims** — every receipt is marked `SIMULATED` with `liquidityChecked: false` and `realMarketData: false`. |
 | Appearance / dark mode | **Dark mode is the default.** Switch it on/off with the Dark mode toggle in Settings, choose System / Light / Dark, or use the one-tap sun/moon button in the dashboard header. The full palette (surfaces, inputs, sheets, status bar) follows the selected theme and the choice persists on device. |
 | Logo styles & dashboard colours | Display settings include **five coin logo styles** (Circle, Rounded, Squircle, Ring, Glass), **six colour designs** (Shadow Gold, Lynx Ocean, Royal Violet, Emerald, Sunset Ember, Graphite Mono) that recolour accents, surfaces and the dashboard hero across the whole app, and **four dashboard hero designs** (Classic, Aurora, Grid, Minimal). Every choice is stored locally and survives restarts. |
-| Settings | Network switch, currency, fiat estimates, on-chain pool prices toggle, per-token and global display precision with presets or custom decimal counts (global default 0–255, clamped to each token's native decimals; per-token 0–native), dark mode and appearance, coin-logo loading and style, colour design, dashboard design, biometric/PIN unlock mode, PIN change, wallet reset, account management, private-key import, and reveal recovery phrase / private key behind explicit confirmation and re-authentication. Private-key-only wallets hide the recovery-phrase action. |
+| Settings | Network switch, currency, fiat estimates, on-chain pool prices toggle, per-token and global display precision with presets or custom decimal counts (global default 0–255, clamped to each token's native decimals; per-token 0–native; chosen decimals apply on the dashboard and token screens), dark mode and appearance, coin-logo loading and style, colour design, dashboard design, biometric/PIN unlock mode, PIN change, wallet reset, account management, private-key import, and reveal recovery phrase / private key behind explicit confirmation and re-authentication. Private-key-only wallets hide the recovery-phrase action. |
 | Design | **SHADOWLYNX WALLET** branding with the original shield + stylised S mark, gold accent, adaptive Android icon, splash screen, dark and light themes, Inter + Space Grotesk typography. Internal identifiers (`com.shadowbroker.wallet`, `com.shadowbroker.wallet.dek`, `com.shadowbroker.wallet.pepper`, `sbw.*` storage keys and v1 AAD strings) are kept for upgrade compatibility with v1.0.0. |
 
 Fiat estimates first use [DefiLlama](https://coins.llama.fi) (`coingecko:binancecoin` for BNB) and [open.er-api.com](https://open.er-api.com) FX rates. They are shown for **mainnet only**; on testnet no fiat value is shown. If a token has no market price and **On-chain pool prices** is enabled, the wallet derives a USD price by graph search over reserves on the verified DEX factories: direct pools against WBNB/USDT/USDC/FDUSD/BUSD, or multi-hop routes through CAKE/BTCB/ETH and other priced tokens, choosing the deepest valid route. There is **no minimum liquidity requirement**, and tiny positive prices are formatted with meaningful digits and scientific notation rather than collapsing to `$0`. Such prices are clearly labelled as on-chain pool prices and are manipulable, especially when shallow: pools below $1,000 total liquidity are flagged `LOW LIQUIDITY`, displayed with a warning, and **excluded from the portfolio total**. If neither source yields a price the UI shows `—` — values are never fabricated.
@@ -64,13 +64,13 @@ Coin logos are resolved by exact contract address, merged from five public regis
 
 ## What is intentionally not included
 
-- **Token creation / deployment.** Creating BEP-20 tokens from the wallet is out of scope for v1.6.0. No token-deployment UI or fee/quota estimate for deployment is shipped. (If it is added later it will live outside normal wallet flows and show real deployment parameters and costs.)
+- **Token creation / deployment.** Creating BEP-20 tokens from the wallet is out of scope for v1.7.0. No token-deployment UI or fee/quota estimate for deployment is shipped. (If it is added later it will live outside normal wallet flows and show real deployment parameters and costs.)
 - **Aggregators, split or cross-DEX routes, more than 3 hops.** Swaps use one verified V2-style router per swap with a direct pair, a 2-hop route through WBNB/USDT/USDC/BUSD/FDUSD/CAKE/BTCB/ETH, or — only when no direct or 2-hop route exists — a 3-hop fallback through two distinct hubs on that same DEX's verified factory. All hops must exist on that same verified factory, and routes are never split across venues or DEXes. Ordinary swaps are exact-input; no third-party aggregator or arbitrary custom-output swap is supported.
 - **Full incoming transaction history.** There is no keyless BSC explorer API that lists an address's full history, so the activity feed lists transactions sent from this wallet only. Incoming detection scans a rolling recent window (~1,200 blocks on first scan, then incremental blocks) for BEP-20 `Transfer` logs to the active address and native balance increases between polls; older transfers are not listed.
 - **iOS.** Android only. The `ios/` folder has been removed.
 - **WalletConnect / injected dApp browser / hardware wallets.** The Explore tab lists external dApp links that open in the system browser; the app never connects to them or signs for them.
 - **ENS-style names.**
-- **Removing an imported private-key account from the vault.** Imported accounts can be renamed but not deleted individually in v1.6.0; resetting the wallet removes everything.
+- **Removing an imported private-key account from the vault.** Imported accounts can be renamed but not deleted individually in v1.7.0; resetting the wallet removes everything.
 - **Real swaps at arbitrary custom output ignoring liquidity.** The Sandbox Swap Lab is explicitly a local simulation; no on-chain transaction can promise or fabricate an arbitrary output or market value.
 - **Uploading logos or using the app as an image host.** Custom logo URLs must be public `https://` image links; local files, `http://`, `data:` and `javascript:` URLs are rejected.
 - **Price alerts, push notifications, widgets.**
@@ -188,32 +188,32 @@ Add these **repository secrets** (Settings → Secrets and variables → Actions
 Publish a release:
 
 ```bash
-git tag -a v1.6.0 -m "SHADOWLYNX WALLET v1.6.0"
+git tag -a v1.7.0 -m "SHADOWLYNX WALLET v1.7.0"
 git push origin main
-git push origin v1.6.0
+git push origin v1.7.0
 ```
 
 See [`docs/RELEASE.md`](docs/RELEASE.md) for the full step-by-step runbook.
 
 ## Release APK URL
 
-The signed `v1.6.0` APK is published on GitHub Releases:
+The signed `v1.7.0` APK is published on GitHub Releases:
 
 ```
-https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.6.0/SHADOWLYNX-WALLET.apk
+https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.7.0/SHADOWLYNX-WALLET.apk
 ```
 
 Checksum file (published next to the APK):
 
 ```
-https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.6.0/SHADOWLYNX-WALLET.apk.sha256
+https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/download/v1.7.0/SHADOWLYNX-WALLET.apk.sha256
 ```
 
-Release page: <https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/tag/v1.6.0>
+Release page: <https://github.com/jesdanprincez-del/shadow-broker-wallet/releases/tag/v1.7.0>
 
-Signing certificate SHA-256: `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb659e790641beeb` (same release key as v1.0.0–v1.5.0, so v1.6.0 installs as an in-place update). After downloading, verify the checksum with `sha256sum -c SHADOWLYNX-WALLET.apk.sha256` before installing.
+Signing certificate SHA-256: `7bcec73669c8eef236ca7d4d7e18e5fe10c874059db31d4bcb659e790641beeb` (same release key as v1.0.0–v1.6.0, so v1.7.0 installs as an in-place update). After downloading, verify the checksum with `sha256sum -c SHADOWLYNX-WALLET.apk.sha256` before installing.
 
-Previous releases remain available on the [releases page](https://github.com/jesdanprincez-del/shadow-broker-wallet/releases) (v1.0.0 as `SHADOW-BROKER-WALLET.apk`, v1.1.0–v1.6.0 as `SHADOWLYNX-WALLET.apk`).
+Previous releases remain available on the [releases page](https://github.com/jesdanprincez-del/shadow-broker-wallet/releases) (v1.0.0 as `SHADOW-BROKER-WALLET.apk`, v1.1.0–v1.7.0 as `SHADOWLYNX-WALLET.apk`).
 
 ---
 
@@ -291,7 +291,7 @@ No swap is ever simulated as successful: if no verified pool route exists, has n
 
 ## Token display precision
 
-Each token has a display precision between 0 and its native decimals (default: native). Token details offers −/+ steppers, presets and a **custom decimals** field for any whole number from 0 up to the token's on-chain decimals; Settings offers a global default with presets or a custom value from 0 to 255 that is clamped to each token's own decimals. Precision only affects **formatting** — balances, transaction amounts and `minOut` always use exact integer base units (`bigint`). Amounts are truncated, never rounded up, and a positive amount smaller than the smallest displayed unit is shown as `<0.01` rather than `0`. "Restore native" resets a token to its on-chain decimals. Token prices and per-token fiat values also keep significant digits for tiny values (switching to scientific notation below `1e-8` or for sub-cent fiat values) so small holdings and long-tail tokens stay visible without inventing precision.
+Each token has a display precision between 0 and its native decimals (default: native). Token details offers −/+ steppers, presets and a **custom decimals** field for any whole number from 0 up to the token's on-chain decimals; Settings offers a global default with presets or a custom value from 0 to 255 that is clamped to each token's own decimals. The selected precision is applied consistently on the **dashboard** (hero native balance, token rows), token details, import/manage lists and send/swap asset balances. An explicit choice shows **exactly** that many decimal places — padded with zeros where needed (e.g. 2 decimals shows `1,234.50`) — so large quantities and amounts are displayed at the chosen precision; "Native" shows each token's full on-chain decimals with trailing zeros trimmed. Large balances are grouped with thousands separators and auto-fit their row instead of being clipped. Precision only affects **formatting** — balances, transaction amounts and `minOut` always use exact integer base units (`bigint`). Amounts are truncated, never rounded up, and a positive amount smaller than the smallest displayed unit is shown as `<0.01` rather than `0`. "Restore native" resets a token to its on-chain decimals. Token prices and per-token fiat values also keep significant digits for tiny values (switching to scientific notation below `1e-8` or for sub-cent fiat values) so small holdings and long-tail tokens stay visible without inventing precision.
 
 ---
 
@@ -324,16 +324,16 @@ npm test -- --runInBand
 
 The suite covers:
 
-- BIP-39/BIP-44 wallet generation, validation and derivation against public test vectors (including `HDNodeWallet.fromPhrase` cross-checks),
+- BIP-39/BIP-44 wallet generation, validation and derivation against public test vectors (including `HDNodeWallet.fromPhrase` cross-checks and equivalence of the yielding async root derivation),
 - raw private-key validation, normalisation, address derivation and account ids,
 - coin-logo URL validation (including host allowlist and private/reserved host rejection), multi-source registry merging, retry/partial-failure behaviour, Trust Wallet URL construction and candidate priority/fallback (custom → token list → Trust Wallet),
 - multi-DEX quoting across all eight verified mainnet sources, router verification, direct/2-hop/3-hop-fallback route discovery and comparison (including expanded CAKE/BTCB/ETH hubs), locked route/DEX approvals/swaps, fee-on-transfer router encoding and simulation fallback, reviewed-minimum enforcement, all-endpoint allowance polling and revert-reason mapping, on-chain reserve pricing (tiny and sub-`1e-8` prices, multi-hop graph routes, low-liquidity flags, stable/WBNB/BUSD anchors, priced-token bridges), pool discovery, external pool parsers, incoming Transfer-log parsing/scanning/identification, dApp URL validation, and the sandbox simulator,
-- vault schema v2: v1.0.0 → v2 migration, private-key-only and mixed vaults, duplicate/invalid key rejection, encrypted storage without plaintext key leaks, dark-mode defaults / appearance normalisation, and palette / logo-style / dashboard-design settings,
+- vault schema v2: v1.0.0 → v2 migration, private-key-only and mixed vaults, duplicate/invalid key rejection, encrypted storage without plaintext key leaks, dark-mode defaults / appearance normalisation, sanitisation of malformed persisted settings while retaining valid entries, display-precision resolution, and palette / logo-style / dashboard-design settings,
 - address validation (EIP-55 checksums), QR payload extraction, explorer URLs and chain IDs,
-- exact base-unit parsing and display precision formatting, custom decimal parsing, dust handling, tiny-value/scientific price and fiat formatting, slippage `minOut`, price impact and fiat formatting,
+- exact base-unit parsing and display precision formatting (including fixed chosen decimals for large dashboard balances), custom decimal parsing, dust handling, tiny-value/scientific price and fiat formatting, slippage `minOut`, price impact and fiat formatting,
 - RPC failover, chain mismatch rejection, retryable vs deterministic errors, batch rotation on fully rate-limited chunks, batch chunking, all-endpoint reads and JSON-RPC batches (mocked `fetch`),
 - V2 direct, 2-hop and 3-hop-fallback swap quotes, multi-DEX router verification, route locking, approval logic, swap transaction encoding, fee-on-transfer methods, gas-estimation fallback, reviewed-minimum guard, all-endpoint allowance and receipt polling and per-hop/combined price-impact thresholds (mocked RPC),
-- vault AES-256-GCM round-trips, tamper detection, PIN mode, biometric/Keystore mode, mode switching and reset (in-memory AsyncStorage/Keychain doubles, public test phrase only). 184 tests across 16 suites; the v1.6.0 swap-reliability work (expanded hubs, all-endpoint allowance/receipt polling, batch chunking/failover, post-authentication preflight and pre-approval fee reserve) and the earlier v1.5.0 swap-execution hardening, multi-DEX/multi-hop, pricing-graph, tiny-value and custom-decimal changes are unit-tested with mocked RPC/fetch and have not been runtime-tested on a device.
+- vault AES-256-GCM round-trips, tamper detection, PIN mode, biometric/Keystore mode, mode switching and reset (in-memory AsyncStorage/Keychain doubles, public test phrase only). 190 tests across 16 suites; the v1.7.0 responsiveness/display work (yielding async PIN KDF and mnemonic seed derivation, dashboard fixed-decimal precision and large-value layout, settings structure sanitisation) and the earlier v1.6.0 swap-reliability, v1.5.0 swap-execution, multi-DEX/multi-hop, pricing-graph, tiny-value and custom-decimal changes are unit-tested with mocked RPC/fetch and have not been runtime-tested on a device.
 
 No test touches the network, a real device keystore, or a real wallet.
 
@@ -346,13 +346,13 @@ These flows rely on native modules or hardware and **must be verified on a physi
 - [ ] Onboarding → **Import private key** with a throwaway testnet key: address preview matches, private-key-only wallet hides Reveal recovery phrase, and the account can send/swap and reveal its key after re-authentication.
 - [ ] Import a second private key into an existing wallet (Accounts → Import private key and the dashboard account sheet); verify the IMPORTED badge, duplicate-key rejection, custom label rename, and that the recovery phrase does not restore the imported account.
 - [ ] Import an invalid/short private key and confirm it is rejected before any vault write; confirm the private key is never shown in logs or plaintext storage.
-- [ ] Upgrade-install v1.6.0 over a v1.5.0 install: accounts, labels, balances, dark-mode setting, precision overrides and custom tokens remain; a v1.0.0 → v1.6.0 upgrade should also still unlock and migrate to v2.
+- [ ] Upgrade-install v1.7.0 over a v1.6.0 install: accounts, labels, balances, dark-mode setting, precision overrides and custom tokens remain; a v1.0.0 → v1.7.0 upgrade should also still unlock and migrate to v2.
 - [ ] Biometric unlock prompt appears and unlocks; cancelling it fails cleanly. Repeat with device PIN fallback.
-- [ ] App PIN mode: create, lock/unlock, wrong PIN rejected, change PIN, switch to biometric mode and back.
+- [ ] App PIN mode: create, lock/unlock, wrong PIN rejected, change PIN, switch to biometric mode and back. Confirm the lock screen immediately shows the "Unlocking your vault…" spinner and remains responsive while the 150k-iteration KDF runs, and the dashboard opens without a multi-second frozen frame.
 - [ ] Auto-lock after 2 minutes in background; screenshots are blocked (`FLAG_SECURE`).
 - [ ] Camera permission prompt and QR scanning (receive QR from this app, plain address, EIP-681 URI).
 - [ ] Testnet: request tBNB from the faucet, send tBNB and a BEP-20 token (including a token approval + swap on the testnet PancakeSwap deployment), watch pending → confirmed/failed via receipt.
-- [ ] Import a custom token by contract address; hide/show; favourite; set display precision with presets and with the custom decimals field (e.g. 12), confirm an out-of-range/non-numeric entry is rejected, check the preview, and restore native. In Settings, set a custom global default (e.g. 12 and 255), confirm it clamps to each token's own decimals, and confirm precision overrides survive a restart.
+- [ ] Import a custom token by contract address; hide/show; favourite; set display precision with presets and with the custom decimals field (e.g. 12), confirm an out-of-range/non-numeric entry is rejected, check the preview, and restore native. In Settings, set a custom global default (e.g. 2, 8, 12 and 255), confirm it clamps to each token's own decimals, return to the dashboard and confirm each token balance shows exactly the chosen decimal places (padded with zeros) with large values fully visible and not clipped; confirm precision overrides survive a restart.
 - [ ] Offline / airplane mode: balance and send show error states, no fake data; swap says unavailable.
 - [ ] Switch mainnet ↔ testnet: ribbon/badge, explorer links, fiat hidden on testnet.
 - [ ] Dark mode is selected by default on a fresh install; the dashboard sun/moon button toggles dark/light; Settings → Dark mode and Appearance (System/Light/Dark) stay in sync and persist across restarts; check sheets, inputs and status bar in both themes; long labels, small screens.
@@ -385,7 +385,7 @@ These flows rely on native modules or hardware and **must be verified on a physi
 - Activity history only contains sends made from this device; cleared app data or a new install loses it.
 - Prices come from third-party public APIs (DefiLlama, open.er-api.com) or on-chain DEX pool reserves, and can be stale, missing or manipulated. Third-party pool feeds (GeckoTerminal, DexScreener) are optional, user-triggered and never used for transaction math.
 - Public RPC endpoints can rate-limit or change; the client rotates endpoints, chunks batches and polls all endpoints for allowances/receipts, but availability is not guaranteed and even the final preflight cannot eliminate last-moment pool movement or a failed broadcast.
-- A 6-digit app PIN without the device's hardware keystore (e.g. rooted device, extracted data) is only as strong as PBKDF2 + the Keystore pepper.
+- A 6-digit app PIN without the device's hardware keystore (e.g. rooted device, extracted data) is only as strong as PBKDF2 + the Keystore pepper. The 150 000-iteration KDF intentionally runs in JavaScript with UI yields, so unlock still takes the PBKDF2 compute time on slower devices even though the UI stays responsive with a progress spinner.
 - On rooted/compromised devices, or devices without a secure lock screen, security guarantees are reduced or the app may refuse device-auth mode.
 - Token creation, swap aggregators, routes longer than 3 hops, split/cross-DEX routing, full incoming history, removing individual imported accounts, and iOS are not implemented (see above).
 - Imported private keys are only as safe as your device and your offline backup; the app does not print or back up private keys for you.

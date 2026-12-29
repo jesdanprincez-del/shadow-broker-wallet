@@ -1,4 +1,6 @@
-import { HDNodeWallet, Mnemonic, Wallet, randomBytes } from 'ethers';
+import { HDNodeWallet, Mnemonic, Wallet, randomBytes, toUtf8Bytes } from 'ethers';
+import { pbkdf2Async } from '@noble/hashes/pbkdf2.js';
+import { sha512 } from '@noble/hashes/sha2.js';
 
 export const DEFAULT_DERIVATION_PREFIX = "m/44'/60'/0'/0";
 
@@ -64,6 +66,22 @@ export function validateMnemonic(input: string): MnemonicValidation {
 export function deriveRoot(phrase: string): HDNodeWallet {
   const normalized = normalizeMnemonic(phrase);
   return HDNodeWallet.fromSeed(Mnemonic.fromPhrase(normalized).computeSeed());
+}
+
+/**
+ * Same BIP-39 seed / BIP-32 root as `deriveRoot`, but yields to the JS event
+ * loop between PBKDF2 windows so unlocking does not freeze the UI.
+ */
+export async function deriveRootAsync(phrase: string): Promise<HDNodeWallet> {
+  const normalized = normalizeMnemonic(phrase);
+  const mnemonic = Mnemonic.fromPhrase(normalized);
+  const seed = await pbkdf2Async(
+    sha512,
+    toUtf8Bytes(mnemonic.phrase.normalize('NFKD')),
+    toUtf8Bytes('mnemonic'.normalize('NFKD')),
+    { c: 2048, dkLen: 64, asyncTick: 16 },
+  );
+  return HDNodeWallet.fromSeed(seed);
 }
 
 export function deriveAccountFromRoot(root: HDNodeWallet, index = 0): HDNodeWallet {

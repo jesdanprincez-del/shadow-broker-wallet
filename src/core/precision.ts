@@ -22,6 +22,39 @@ export function clampPrecision(precision: number, decimals: number): number {
   return Math.max(0, Math.min(Math.floor(precision), decimals));
 }
 
+function formatScaledAmount(
+  raw: bigint,
+  decimals: number,
+  precision: number,
+  trimTrailingZeros: boolean,
+): string {
+  const negative = raw < 0n;
+  const abs = negative ? -raw : raw;
+  const digits = abs.toString().padStart(decimals + 1, '0');
+  const intRaw = digits.slice(0, digits.length - decimals);
+  let frac = digits.slice(digits.length - decimals);
+
+  if (precision < frac.length) {
+    frac = frac.slice(0, precision);
+  } else if (precision > frac.length) {
+    frac = frac.padEnd(precision, '0');
+  }
+  if (trimTrailingZeros) {
+    frac = frac.replace(/0+$/, '');
+  }
+
+  const intGrouped = groupThousands(intRaw);
+  const valueIsDust = abs > 0n && intRaw === '0' && frac.replace(/0/g, '') === '';
+
+  if (valueIsDust) {
+    // Value is positive but smaller than the smallest displayed unit.
+    return precision > 0 ? `<0.${'0'.repeat(precision - 1)}1` : '<1';
+  }
+  const sign = negative ? '-' : '';
+  const fraction = frac ? `.${frac}` : '';
+  return `${sign}${intGrouped}${fraction}`;
+}
+
 /**
  * Truncate a scaled integer amount to `displayDecimals` fractional digits.
  * When `displayDecimals` is null the token's native precision is used in full.
@@ -32,32 +65,27 @@ export function formatTokenAmount(
   decimals: number,
   displayDecimals: number | null | undefined = null,
 ): string {
-  const negative = raw < 0n;
-  const abs = negative ? -raw : raw;
-  const digits = abs.toString().padStart(decimals + 1, '0');
-  const intRaw = digits.slice(0, digits.length - decimals);
-  let frac = digits.slice(digits.length - decimals);
-
   const precision =
     displayDecimals == null ? decimals : clampPrecision(displayDecimals, decimals);
-  if (precision < frac.length) {
-    frac = frac.slice(0, precision);
-  }
-  frac = frac.replace(/0+$/, '');
+  return formatScaledAmount(raw, decimals, precision, true);
+}
 
-  const intGrouped = groupThousands(intRaw);
-
-  if (negative) {
-    return `-${intGrouped}${frac ? '.' + frac : ''}`;
+/**
+ * Format a displayed token balance using the user's chosen display precision.
+ * `null` keeps native precision with trailing zeros trimmed. An explicit
+ * precision shows exactly that many fractional digits (padded with zeros) so
+ * the selected decimal setting is visibly and consistently applied on the
+ * dashboard and token displays. Stored/sent amounts are never altered.
+ */
+export function formatTokenBalance(
+  raw: bigint,
+  decimals: number,
+  displayDecimals: number | null | undefined,
+): string {
+  if (displayDecimals == null) {
+    return formatTokenAmount(raw, decimals, null);
   }
-  if (abs > 0n && precision > 0 && intRaw === '0' && frac === '') {
-    // Value is positive but smaller than the smallest displayed unit.
-    return `<0.${'0'.repeat(precision - 1)}1`;
-  }
-  if (abs > 0n && precision === 0 && intRaw === '0') {
-    return '<1';
-  }
-  return `${intGrouped}${frac ? '.' + frac : ''}`;
+  return formatScaledAmount(raw, decimals, clampPrecision(displayDecimals, decimals), false);
 }
 
 /** Exact base-unit amount as a plain decimal string (no grouping, no truncation). */

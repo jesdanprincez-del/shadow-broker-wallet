@@ -151,6 +151,81 @@ export function cleanPrecisionOverrides(raw: unknown): Record<string, number> {
   return out;
 }
 
+export function cleanTokenFlagMap(raw: unknown): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  let count = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 500) {
+      break;
+    }
+    if (value !== true || typeof key !== 'string' || !/^(56|97):(native|0x[0-9a-f]{40})$/i.test(key)) {
+      continue;
+    }
+    out[`${key.split(':')[0]}:${key.slice(key.indexOf(':') + 1).toLowerCase()}`] = true;
+    count += 1;
+  }
+  return out;
+}
+
+export function cleanCustomTokens(raw: unknown): Record<string, Token[]> {
+  const out: Record<string, Token[]> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  let total = 0;
+  for (const [chainKey, list] of Object.entries(raw as Record<string, unknown>)) {
+    if ((chainKey !== '56' && chainKey !== '97') || !Array.isArray(list)) {
+      continue;
+    }
+    const chainId = Number(chainKey) as ChainId;
+    const seen = new Set<string>();
+    const cleanList: Token[] = [];
+    for (const item of list) {
+      if (total >= 500) {
+        break;
+      }
+      if (!item || typeof item !== 'object' || (item as Token).chainId !== chainId) {
+        continue;
+      }
+      const clean = sanitizeCustomToken(item as Token);
+      if (!clean) {
+        continue;
+      }
+      const address = clean.address.toLowerCase();
+      if (seen.has(address)) {
+        continue;
+      }
+      seen.add(address);
+      cleanList.push(clean);
+      total += 1;
+    }
+    if (cleanList.length) {
+      out[chainKey] = cleanList;
+    }
+  }
+  return out;
+}
+
+/** Resolve the display precision that should be used for a token, clamped to its decimals. */
+export function resolveDisplayPrecision(
+  token: Pick<Token, 'chainId' | 'address' | 'decimals'>,
+  overrides: Record<string, number>,
+  defaultPrecision: number | null,
+): number | null {
+  const key = `${token.chainId}:${token.address.toLowerCase()}`;
+  const override = overrides[key];
+  if (override != null) {
+    return clampPrecision(override, token.decimals);
+  }
+  if (defaultPrecision != null) {
+    return clampPrecision(defaultPrecision, token.decimals);
+  }
+  return null;
+}
+
 export function cleanDismissedIncoming(raw: unknown): Record<string, boolean> {
   const out: Record<string, boolean> = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -171,7 +246,9 @@ export function cleanDismissedIncoming(raw: unknown): Record<string, boolean> {
 }
 
 export function normalizeSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
-  const merged: AppSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
+  const input =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Partial<AppSettings>) : {};
+  const merged: AppSettings = { ...DEFAULT_SETTINGS, ...input };
   if (merged.network !== 'mainnet' && merged.network !== 'testnet') {
     merged.network = 'mainnet';
   }
@@ -192,10 +269,13 @@ export function normalizeSettings(raw: Partial<AppSettings> | null | undefined):
   if (!Number.isInteger(merged.slippageBps) || merged.slippageBps < 1 || merged.slippageBps > 5000) {
     merged.slippageBps = 50;
   }
+  if (typeof merged.showFiat !== 'boolean') {
+    merged.showFiat = true;
+  }
   merged.precisionOverrides = cleanPrecisionOverrides(merged.precisionOverrides);
-  merged.hidden = merged.hidden ?? {};
-  merged.favorites = merged.favorites ?? {};
-  merged.customTokens = merged.customTokens ?? {};
+  merged.hidden = cleanTokenFlagMap(merged.hidden);
+  merged.favorites = cleanTokenFlagMap(merged.favorites);
+  merged.customTokens = cleanCustomTokens(merged.customTokens);
   if (!LOGO_STYLES.some(style => style.id === merged.logoStyle)) {
     merged.logoStyle = DEFAULT_LOGO_STYLE;
   }
@@ -251,12 +331,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
   const setTokenPrecision = useCallback(
     (key: string, precision: number | null) => {
+      const normalizedKey = `${key.split(':')[0]}:${key.slice(key.indexOf(':') + 1).toLowerCase()}`;
       setSettings(prev => {
         const overrides = { ...prev.precisionOverrides };
         if (precision == null) {
-          delete overrides[key];
+          delete overrides[normalizedKey];
         } else {
-          overrides[key] = Math.max(0, Math.floor(precision));
+          overrides[normalizedKey] = Math.max(0, Math.floor(precision));
         }
         const next = { ...prev, precisionOverrides: overrides };
         latest.current = next;
@@ -383,17 +464,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, [chainId, settings.customTokens]);
 
   const precisionFor = useCallback(
-    (token: Token): number | null => {
-      const key = `${token.chainId}:${token.address.toLowerCase()}`;
-      const override = settings.precisionOverrides[key];
-      if (override != null) {
-        return clampPrecision(override, token.decimals);
-      }
-      if (settings.defaultPrecision != null) {
-        return clampPrecision(settings.defaultPrecision, token.decimals);
-      }
-      return null;
-    },
+    (token: Token): number | null =>
+      resolveDisplayPrecision(token, settings.precisionOverrides, settings.defaultPrecision),
     [settings.precisionOverrides, settings.defaultPrecision],
   );
 

@@ -1,4 +1,4 @@
-# Security Model — SHADOWLYNX WALLET v1.6.0
+# Security Model — SHADOWLYNX WALLET v1.7.0
 
 This document describes how the wallet protects secrets, what it defends
 against, and where the limits are. It is written for users and reviewers. It is
@@ -82,10 +82,15 @@ not a substitute for an independent audit — none has been performed.
 3. The DEK is encrypted with AES-256-GCM under the KEK and stored as
    `wrappedDek` in vault metadata.
 4. Unlock derives the KEK and decrypts `wrappedDek`; a GCM failure is reported
-   as `WRONG_PIN`. The PIN is never stored or compared directly.
+   as `WRONG_PIN`. The PIN is never stored or compared directly. The same
+   150 000-iteration PBKDF2-HMAC-SHA256 computation is used, but it runs through
+   an async scheduler that yields to the JS/UI thread between work windows and
+   wipes transient KEK material after use; the vault format, salt, pepper,
+   iteration count and AAD are unchanged. After decryption, the BIP-39 seed is
+   also derived asynchronously before the unlocked UI is shown.
 5. Changing the PIN re-wraps the same DEK; the vault ciphertext is not
    re-encrypted. Switching between modes also keeps the same vault and DEK.
-6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.6.0:
+6. The PIN must be exactly 6 digits. There is **no attempt counter** in v1.7.0:
    online guessing on the device is limited only by PBKDF2 cost and by the
    attacker needing the Keystore pepper (which on a non-compromised device
    cannot be extracted). This is a known limitation; see § 7.
@@ -95,10 +100,12 @@ Keychain entries.
 
 ## 4. Keys in memory and lifecycle
 
-- Unlocking decrypts the vault in memory and holds the DEK, mnemonic (if any)
-  and vault data (including imported private keys) in memory while unlocked. On lock/reset the state is discarded; JS garbage
-  collection is not guaranteed to zero memory, which is normal for managed
-  runtimes.
+- Unlocking decrypts the vault in memory and holds the DEK, mnemonic (if any),
+  derived BIP-32 root and vault data (including imported private keys) in memory
+  while unlocked. Derived account addresses are cached per unlock session so
+  re-renders do not repeatedly run key derivation; the cache is cleared on
+  lock/reset along with the root and DEK. JS garbage collection is not
+  guaranteed to zero memory, which is normal for managed runtimes.
 - **Auto-lock:** when the app goes to the background (`AppState` change to
   `background`) a 2-minute timer starts; returning after the timeout locks the
   wallet and drops the decrypted vault from memory. This is enforced in
@@ -115,8 +122,12 @@ Keychain entries.
 
 - **Exact arithmetic.** All amounts are `bigint` in base units. User decimal
   input is parsed digit-by-digit (`parseTokenAmount`), never via floating point.
-  Display precision changes formatting only; it can never change a transaction
-  amount, balance or `minOut`.
+  Display precision changes formatting only and is applied consistently to the
+  dashboard and token displays: an explicit chosen precision shows exactly that
+  many fractional digits (zero-padded) and Native shows each token's full
+  precision with trailing zeros trimmed. Large balances are grouped and
+  auto-fit, never truncated. It can never change a transaction amount, balance
+  or `minOut`.
 - **Local signing.** Transactions are legacy type-0 (BSC standard) built and
   signed with ethers v6 `Wallet.signTransaction` using the private key derived
   on demand for HD accounts or read from the authorized encrypted vault for
@@ -222,6 +233,10 @@ Keychain entries.
   Those providers already see the address; scanning adds no new party. Scans
   are chunked with automatic range shrinking, capped in lookback/log count, and
   failures never break balance loading.
+- **Settings sanitisation.** Persisted settings are normalised on load: valid
+  token flags, custom tokens, precision overrides, logo URLs and dismissed
+  incoming keys are retained in their existing structures, while malformed
+  values are dropped so a corrupt settings blob cannot crash the unlocked app.
 - **Coin logos are optional remote images.** BEP-20 has no standard on-chain
   logo function, so automatic logos are resolved by exact contract address from
   five public token lists (PancakeSwap, Trust Wallet, CoinGecko, ApeSwap,
@@ -230,7 +245,8 @@ Keychain entries.
   fallback, and rendered only when **Load real coin logos** is on.
   Unavailable/failed images fall back to locally drawn monogram badges. Logo
   bytes are decoded by Android's image pipeline; logo URLs are never executed as
-  scripts.
+  scripts. The logo provider is mounted only after the wallet is unlocked, so no
+  token-list requests occur while the lock screen or onboarding is showing.
 - **Custom logo URLs are device-local and https-only.** The URL validator rejects
   `http://`, `data:`, `javascript:`, credentials in the URL, whitespace/control
   characters and overlong strings; values are sanitized again when settings load.
@@ -256,7 +272,7 @@ Keychain entries.
 | Malware on a non-rooted device | App sandbox, `FLAG_SECURE`, Keystore-bound keys | Accessibility services / screen readers could observe an unlocked screen; overlay attacks |
 | Rooted / compromised device | None — the OS is untrusted | All bets off; Keystore may be bypassed |
 | Offline brute force of PIN after extracting app data | PBKDF2 150k + 256-bit Keystore pepper (must also be extracted) | On rooted devices or with a hardware extract, a 6-digit PIN (10^6 space) is weak; use device-auth mode or a strong device lock |
-| Online PIN brute force in the app UI | None in v1.6.0 (no rate limit) | Should be added; keep device-auth mode |
+| Online PIN brute force in the app UI | None in v1.7.0 (no rate limit) | Should be added; keep device-auth mode |
 | Malicious or misconfigured DEX router / fake hop pool | Router `factory()` and `WETH()` verified on-chain before use; every hop pair is fetched from that router's verified factory; route path locked through approval and execution; per-hop and combined price-impact guards | A compromised verified router/factory or a malicious token contract could still behave unexpectedly; users should review route and impact warnings |
 | Manipulated intermediate token in multi-hop pricing | Route and terminal anchor shown on token details; final-hop liquidity warning; low-liquidity prices excluded from total; feature can be disabled | An attacker can seed a deep-looking intermediate pool or move its price; derived prices are display-only and not proof of value |
 | Malicious RPC node | Multi-endpoint failover, chain-ID check, on-chain swap verification, `minOut` | Censorship, stale balances, misleading fee estimates |
@@ -276,7 +292,7 @@ Keychain entries.
 | Stale allowance or balance across approval and swap | All-endpoint allowance and receipt polling after approval, locked router spender, pre-approval native-fee reserve, post-authentication re-quote, balance reads and simulation before signing | Network-wide lag or failed broadcast can still require a retry; approval remains an on-chain transaction with its own fee |
 | RPC rate limiting or oversized batch | Endpoint rotation, batch chunking, retry of fully rate-limited chunks, all-endpoint allowance/receipt polling | All public providers can rate-limit at once; the app reports failure instead of fabricating quotes or receipts |
 
-## 8. Out of scope for v1.6.0
+## 8. Out of scope for v1.7.0
 
 - iOS.
 - Secure enclave attestation / anti-tamper / root detection.
@@ -293,13 +309,14 @@ Keychain entries.
 
 ## 9. Verification quick reference
 
-- Tests: `npm test -- --runInBand` (184 tests across 16 suites at v1.6.0;
-  mocks only, no network, public BIP-39 / private-key test vectors). The v1.6.0
-  swap-reliability work (expanded CAKE/BTCB/ETH hubs, all-endpoint
-  allowance/receipt polling, batch chunking/failover, post-authentication
-  preflight, pre-approval fee reserve) and the earlier v1.5.0 swap-execution
-  hardening, multi-DEX/multi-hop, pricing-graph, tiny-value and custom-decimal
-  changes have not been runtime-tested on a physical Android device.
+- Tests: `npm test -- --runInBand` (190 tests across 16 suites at v1.7.0;
+  mocks only, no network, public BIP-39 / private-key test vectors). The v1.7.0
+  responsiveness/display work (yielding async PIN KDF and mnemonic seed
+  derivation, fixed-decimal dashboard precision for large balances, settings
+  structure sanitisation) and the earlier v1.6.0 swap-reliability, v1.5.0
+  swap-execution, multi-DEX/multi-hop, pricing-graph, tiny-value and
+  custom-decimal changes have not been runtime-tested on a physical Android
+  device.
 - Type-check and lint: `npm run typecheck && npm run lint`.
 - Release signature: `apksigner verify --print-certs SHADOWLYNX-WALLET.apk`.
 - Keys touched by the app in Android Keystore:

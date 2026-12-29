@@ -35,6 +35,7 @@ import { keyOf, type Token } from '../core/tokens';
 import {
   formatFiat,
   formatTokenAmount,
+  formatTokenBalance,
   rawToDecimalString,
   validateAmountInput,
 } from '../core/precision';
@@ -872,8 +873,8 @@ export function SwapScreen() {
   }
 
   const amountError = amountText.trim() && amountCheck && !amountCheck.valid ? amountCheck.error ?? 'Invalid amount' : null;
-  const inBalanceDisplay = balanceIn == null ? '—' : formatTokenAmount(balanceIn, tokenIn.decimals, precisionFor(tokenIn));
-  const outBalanceDisplay = balanceOut == null ? '—' : formatTokenAmount(balanceOut, tokenOut.decimals, precisionFor(tokenOut));
+  const inBalanceDisplay = balanceIn == null ? '—' : formatTokenBalance(balanceIn, tokenIn.decimals, precisionFor(tokenIn));
+  const outBalanceDisplay = balanceOut == null ? '—' : formatTokenBalance(balanceOut, tokenOut.decimals, precisionFor(tokenOut));
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
@@ -1240,7 +1241,7 @@ export function SwapScreen() {
                 <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 2 }} numberOfLines={1}>{t.name}</Text>
               </View>
               <Text style={{ fontFamily: fonts.semibold, fontSize: 13.5, color: colors.textSecondary }}>
-                {bal == null ? '—' : formatTokenAmount(bal, t.decimals, precisionFor(t))}
+                {bal == null ? '—' : formatTokenBalance(bal, t.decimals, precisionFor(t))}
               </Text>
             </Pressable>
           );

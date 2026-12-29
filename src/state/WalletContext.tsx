@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
+import { getAddress } from 'ethers';
 import type { HDNodeWallet } from 'ethers';
 import { SheetModal, Button } from '../components/ui';
 import { PinPad } from '../components/PinPad';
@@ -20,12 +21,11 @@ import {
 import {
   generateMnemonic,
   validateMnemonic,
-  deriveRoot,
+  deriveRootAsync,
   deriveAccountFromRoot,
   privateKeyFromRoot,
   defaultAccountLabel,
   validatePrivateKey,
-  privateKeyToAddress,
   hdAccountId,
   privateKeyAccountId,
 } from '../core/wallet';
@@ -124,6 +124,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   const dekRef = useRef<Uint8Array | null>(null);
   const rootRef = useRef<HDNodeWallet | null>(null);
+  const addressCacheRef = useRef<Map<string, string>>(new Map());
   const hiddenAtRef = useRef<number | null>(null);
 
   // PIN re-authentication prompt state (used while unlocked for sensitive actions).
@@ -164,12 +165,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
     dekRef.current = null;
     rootRef.current = null;
+    addressCacheRef.current.clear();
   }, []);
 
-  const applyUnlocked = useCallback((unlocked: { data: VaultData; dek: Uint8Array; meta: VaultMeta }) => {
+  const applyUnlocked = useCallback(async (unlocked: { data: VaultData; dek: Uint8Array; meta: VaultMeta }) => {
+    const root = unlocked.data.mnemonic ? await deriveRootAsync(unlocked.data.mnemonic) : null;
     clearSecrets();
     dekRef.current = unlocked.dek;
-    rootRef.current = unlocked.data.mnemonic ? deriveRoot(unlocked.data.mnemonic) : null;
+    rootRef.current = root;
+    addressCacheRef.current.clear();
     setVaultData(unlocked.data);
     setMeta(unlocked.meta);
     setPhase('unlocked');
@@ -211,25 +215,34 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (!vaultData) {
       return [];
     }
+    const cache = addressCacheRef.current;
     return vaultData.accounts.map(a => {
       if (a.kind === 'hd') {
         if (!rootRef.current || a.index == null) {
           throw new Error('Wallet is locked');
+        }
+        let address = cache.get(a.id);
+        if (!address) {
+          address = deriveAccountFromRoot(rootRef.current, a.index).address;
+          cache.set(a.id, address);
         }
         return {
           id: a.id,
           kind: 'hd' as const,
           index: a.index,
           label: a.label,
-          address: deriveAccountFromRoot(rootRef.current, a.index).address,
+          address,
         };
       }
+      // The account id (`pk:<lowercase address>`) is validated against the
+      // imported key when the vault is unlocked; checksum it cheaply instead of
+      // re-running secp256k1 address derivation on every render.
       return {
         id: a.id,
         kind: 'privateKey' as const,
         index: null,
         label: a.label,
-        address: privateKeyToAddress(a.privateKey ?? ''),
+        address: getAddress(a.id.slice(3)),
       };
     });
   }, [vaultData]);
@@ -274,7 +287,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         wordCount: opts.words,
       };
       const unlocked = await createVaultStorage(data, { unlockMode: opts.unlockMode, pin: opts.pin });
-      applyUnlocked(unlocked);
+      await applyUnlocked(unlocked);
     },
     [applyUnlocked],
   );
@@ -300,7 +313,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         wordCount: check.wordCount,
       };
       const unlocked = await createVaultStorage(data, { unlockMode: opts.unlockMode, pin: opts.pin });
-      applyUnlocked(unlocked);
+      await applyUnlocked(unlocked);
     },
     [applyUnlocked],
   );
@@ -331,7 +344,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         wordCount: 0,
       };
       const unlocked = await createVaultStorage(data, { unlockMode: opts.unlockMode, pin: opts.pin });
-      applyUnlocked(unlocked);
+      await applyUnlocked(unlocked);
     },
     [applyUnlocked],
   );
@@ -339,14 +352,14 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const unlockWithPinAction = useCallback(
     async (pin: string) => {
       const unlocked = await unlockWithPin(pin);
-      applyUnlocked(unlocked);
+      await applyUnlocked(unlocked);
     },
     [applyUnlocked],
   );
 
   const unlockWithBiometricAction = useCallback(async () => {
     const unlocked = await unlockWithBiometric('Unlock SHADOWLYNX WALLET');
-    applyUnlocked(unlocked);
+    await applyUnlocked(unlocked);
   }, [applyUnlocked]);
 
   const addAccount = useCallback(async (): Promise<AccountInfo> => {
@@ -564,7 +577,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       if (!data.mnemonic) {
         throw new Error('This wallet has no recovery phrase');
       }
-      const root = deriveRoot(data.mnemonic);
+      const root = rootRef.current ?? (await deriveRootAsync(data.mnemonic));
       return privateKeyFromRoot(root, record.index ?? 0);
     },
     [authorize],

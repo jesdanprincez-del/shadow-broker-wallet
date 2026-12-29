@@ -7,6 +7,7 @@ import {
   deriveAddress,
   derivePrivateKey,
   deriveRoot,
+  deriveRootAsync,
   derivationPath,
   generateMnemonic,
   hdAccountId,
@@ -74,6 +75,14 @@ describe('public BIP-39 / BIP-44 test vectors', () => {
 
   it('derives the same accounts from a cached root as from the phrase', () => {
     const root = deriveRoot(TEST_PHRASE);
+    for (const vector of VECTOR) {
+      expect(deriveAccountFromRoot(root, vector.index).address).toBe(vector.address);
+      expect(privateKeyFromRoot(root, vector.index)).toBe(vector.privateKey);
+    }
+  });
+
+  it('async root derivation yields the same BIP-39/BIP-44 accounts', async () => {
+    const root = await deriveRootAsync(`  ${TEST_PHRASE.toUpperCase().replace(/ /g, '   ')}  `);
     for (const vector of VECTOR) {
       expect(deriveAccountFromRoot(root, vector.index).address).toBe(vector.address);
       expect(privateKeyFromRoot(root, vector.index)).toBe(vector.privateKey);

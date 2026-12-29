@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button, Note, SheetModal } from '../components/ui';
+import { Button, Note, SheetModal, Spinner } from '../components/ui';
 import { LogoLockup } from '../components/Logo';
 import { PinPad } from '../components/PinPad';
 import { Icon } from '../components/Icon';
@@ -120,10 +120,19 @@ export function LockScreen() {
         {isPin ? (
           <>
             <View style={{ height: 18 }} />
-            {pinError ? (
-              <Text style={[styles.error, { color: colors.danger }]}>{pinError}</Text>
-            ) : null}
-            <PinPad onComplete={onPinComplete} resetSignal={pinReset} disabled={pinBusy} />
+            {pinBusy ? (
+              <View style={{ alignItems: 'center', paddingVertical: 28 }}>
+                <Spinner size="large" color={colors.accent} />
+                <Text style={[styles.smallNote, { color: colors.textMuted }]}>Unlocking your vault…</Text>
+              </View>
+            ) : (
+              <>
+                {pinError ? (
+                  <Text style={[styles.error, { color: colors.danger }]}>{pinError}</Text>
+                ) : null}
+                <PinPad onComplete={onPinComplete} resetSignal={pinReset} disabled={pinBusy} />
+              </>
+            )}
           </>
         ) : (
           <View style={{ alignItems: 'center', marginTop: 26, width: '100%' }}>
@@ -152,6 +161,7 @@ export function LockScreen() {
           variant="ghost"
           size="sm"
           onPress={() => setResetOpen(true)}
+          disabled={pinBusy}
           testID="forgot-pin"
         />
         <View style={[styles.secureRow, { marginTop: 4 }]}>

@@ -7,6 +7,7 @@ import {
   formatGwei,
   formatPrice,
   formatTokenAmount,
+  formatTokenBalance,
   getCurrency,
   minOutAfterSlippage,
   parseDecimalPrecision,
@@ -46,6 +47,22 @@ describe('display precision formatting', () => {
     expect(formatTokenAmount(1n, 18, 6)).toBe('<0.000001');
     expect(formatTokenAmount(9_999n, 6, 0)).toBe('<1');
     expect(formatTokenAmount(0n, 18, 2)).toBe('0');
+  });
+
+  it('applies exact chosen decimals for large displayed balances (dashboard precision)', () => {
+    const large = parseTokenAmount('123456789012345.678901234567890123', 18);
+    expect(formatTokenBalance(large, 18, null)).toBe('123,456,789,012,345.678901234567890123');
+    expect(formatTokenBalance(large, 18, 2)).toBe('123,456,789,012,345.67');
+    expect(formatTokenBalance(large, 18, 8)).toBe('123,456,789,012,345.67890123');
+    expect(formatTokenBalance(large, 18, 0)).toBe('123,456,789,012,345');
+
+    const whole = parseTokenAmount('1234.5', 18);
+    expect(formatTokenBalance(whole, 18, 2)).toBe('1,234.50');
+    expect(formatTokenBalance(whole, 18, 4)).toBe('1,234.5000');
+    expect(formatTokenBalance(whole, 18, null)).toBe('1,234.5');
+    expect(formatTokenBalance(123_000n, 6, 8)).toBe('0.123000');
+    expect(formatTokenBalance(1n, 18, 2)).toBe('<0.01');
+    expect(formatTokenBalance(0n, 18, 4)).toBe('0.0000');
   });
 
   it('handles negative amounts and clamps precision to native decimals', () => {

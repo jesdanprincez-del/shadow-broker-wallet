@@ -39,11 +39,11 @@ import { addressColor } from '../core/format';
 
 const PRECISION_OPTIONS: Array<{ value: number | null; label: string; hint: string }> = [
   { value: null, label: 'Native (full)', hint: 'Show each token with all of its own decimals, trailing zeros trimmed' },
-  { value: 0, label: '0 decimals', hint: 'Whole tokens only' },
-  { value: 2, label: '2 decimals', hint: 'e.g. 1.23' },
-  { value: 4, label: '4 decimals', hint: 'e.g. 1.2345' },
-  { value: 6, label: '6 decimals', hint: 'e.g. 1.234567' },
-  { value: 8, label: '8 decimals', hint: 'e.g. 1.23456789' },
+  { value: 0, label: '0 decimals', hint: 'Whole tokens only — e.g. 1,234' },
+  { value: 2, label: '2 decimals', hint: 'Exactly 2 decimal places — e.g. 1,234.50' },
+  { value: 4, label: '4 decimals', hint: 'Exactly 4 decimal places — e.g. 1,234.5000' },
+  { value: 6, label: '6 decimals', hint: 'Exactly 6 decimal places — e.g. 1,234.500000' },
+  { value: 8, label: '8 decimals', hint: 'Exactly 8 decimal places — e.g. 1,234.50000000' },
 ];
 
 const APPEARANCE_OPTIONS: Array<{ value: AppearanceMode; label: string; icon: 'globe' | 'sun' | 'moon' }> = [
@@ -273,7 +273,7 @@ export function SettingsScreen() {
           <ListRow
             icon="coins"
             title="Default display precision"
-            subtitle="Display only — never changes balances or transaction amounts"
+            subtitle="Applied on the dashboard and token screens — display only, never changes balances or transaction amounts"
             right={<Text style={{ fontFamily: fonts.medium, fontSize: 13, color: colors.textSecondary }}>{precisionLabel}</Text>}
             onPress={openPrecision}
             testID="settings-precision"
@@ -569,7 +569,7 @@ export function SettingsScreen() {
       {/* Default precision */}
       <SheetModal visible={precisionOpen} onClose={() => setPrecisionOpen(false)} title="Default display precision" testID="precision-sheet">
         <Note tone="info" icon="info" style={{ marginBottom: 12 }}>
-          This only changes how many decimal places are shown. Stored balances, exact amounts you send and on-chain values are never rounded or altered. Per-token settings override this default.
+          This only changes how many decimal places are shown on the dashboard and token screens. Chosen decimals are shown exactly (padded with zeros where needed); Native shows each token&apos;s full precision with trailing zeros trimmed. Stored balances, exact amounts you send and on-chain values are never rounded or altered. Per-token settings override this default.
         </Note>
         {PRECISION_OPTIONS.map(opt => {
           const active = s.defaultPrecision === opt.value;
@@ -625,7 +625,7 @@ export function SettingsScreen() {
           </View>
         </View>
         <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, marginTop: 10 }}>
-          Tokens with fewer decimals (e.g. 6) show at most their own native precision. Custom per-token precision is set from each token&apos;s detail screen. Network: chain {chainId}.
+          Tokens with fewer decimals (e.g. 6) show at most their own native precision. Chosen decimals apply to the dashboard token list and balances; per-token overrides are set from each token&apos;s detail screen. Network: chain {chainId}.
         </Text>
       </SheetModal>
 

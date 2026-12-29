@@ -26,7 +26,7 @@ import { Button, Note, Pill, SheetModal } from '../components/ui';
 import { IncomingReview } from '../components/IncomingReview';
 import { fonts, radius, type DashboardDesign, type ThemeColors } from '../theme';
 import { keyOf, type Token } from '../core/tokens';
-import { formatTokenAmount, formatFiat, formatFiatPrecise } from '../core/precision';
+import { formatTokenBalance, formatFiat, formatFiatPrecise } from '../core/precision';
 import { shortAddress } from '../core/validation';
 import { addressColor } from '../core/format';
 
@@ -145,7 +145,7 @@ export function DashboardScreen() {
       ? '—'
       : hideBalances
         ? '••••'
-        : `${formatTokenAmount(nativeBalance, nativeToken!.decimals, precisionFor(nativeToken!))} ${nativeToken!.symbol}`;
+        : `${formatTokenBalance(nativeBalance, nativeToken!.decimals, precisionFor(nativeToken!))} ${nativeToken!.symbol}`;
 
   const showLoadingBalances = data.status === 'loading' && data.lastUpdated == null;
 
@@ -183,7 +183,7 @@ export function DashboardScreen() {
         ? '—'
         : hideBalances
           ? '••••'
-          : formatTokenAmount(balance, token.decimals, precisionFor(token));
+          : formatTokenBalance(balance, token.decimals, precisionFor(token));
     return (
       <Pressable
         key={key}
@@ -210,11 +210,17 @@ export function DashboardScreen() {
             {token.name}
           </Text>
         </View>
-        <View style={{ alignItems: 'flex-end', marginLeft: 8 }}>
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: colors.text }} testID={`balance-${token.symbol}`}>
+        <View style={{ alignItems: 'flex-end', marginLeft: 8, flexShrink: 1, maxWidth: '56%' }}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.55}
+            style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: colors.text, textAlign: 'right' }}
+            testID={`balance-${token.symbol}`}
+          >
             {formatted}
           </Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 3 }}>
+          <Text numberOfLines={1} style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 3, textAlign: 'right' }}>
             {data.fiatEnabled
               ? formatted === '—' || hideBalances
                 ? '—'
@@ -374,7 +380,13 @@ export function DashboardScreen() {
 
           <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10, gap: 8 }}>
             {data.fiatEnabled ? (
-              <Text style={[styles.heroSub, { color: colors.heroSubtext }]} testID="hero-native">
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.65}
+                style={[styles.heroSub, { color: colors.heroSubtext, flexShrink: 1 }]}
+                testID="hero-native"
+              >
                 {nativeDisplay}
                 {data.fiatRate != null && !hideBalances && nativeBalance != null && nativeToken
                   ? ` · ${data.usdValueOf(nativeToken) != null ? formatFiatPrecise(data.fiatValueOf(nativeToken), currency) : '—'}`

@@ -13,7 +13,7 @@ import { NetworkBadge } from '../components/NetworkBadge';
 import { QrScannerModal } from '../components/QrScannerModal';
 import { fonts, radius } from '../theme';
 import { keyOf, type Token } from '../core/tokens';
-import { formatTokenAmount } from '../core/precision';
+import { formatTokenBalance } from '../core/precision';
 import { extractAddressFromQr, shortAddress, validateAddress } from '../core/validation';
 import { getRpc, isNetworkError } from '../core/rpc';
 import { describeTxError, fetchTokenMetadata } from '../core/evm';
@@ -246,7 +246,7 @@ export function TokenImportScreen() {
               <FoundRow label="Contract" value={found.address} mono />
               <FoundRow label="Decimals" value={String(found.decimals)} />
               <FoundRow label="Network" value={`${chain.name} (${chain.chainId})`} />
-              <FoundRow label="Balance" value={data.balanceOf(found) != null ? `${formatTokenAmount(data.balanceOf(found)!, found.decimals, precisionFor(found))} ${found.symbol}` : 'Not loaded yet'} />
+              <FoundRow label="Balance" value={data.balanceOf(found) != null ? `${formatTokenBalance(data.balanceOf(found)!, found.decimals, precisionFor(found))} ${found.symbol}` : 'Not loaded yet'} />
             </View>
             <View style={{ height: 12 }} />
             <Button
@@ -342,7 +342,7 @@ export function TokenImportScreen() {
                     {t.name} · {t.decimals} decimals
                   </Text>
                   <Text style={{ fontFamily: fonts.medium, fontSize: 11.5, color: colors.textMuted, marginTop: 2 }} numberOfLines={1}>
-                    {shortAddress(t.address, 5)} · {bal == null ? '—' : `${formatTokenAmount(bal, t.decimals, precisionFor(t))} ${t.symbol}`}
+                    {shortAddress(t.address, 5)} · {bal == null ? '—' : `${formatTokenBalance(bal, t.decimals, precisionFor(t))} ${t.symbol}`}
                   </Text>
                 </View>
               </Pressable>

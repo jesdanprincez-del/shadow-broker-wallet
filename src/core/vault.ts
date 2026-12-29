@@ -1,5 +1,5 @@
 import { gcm } from '@noble/ciphers/aes.js';
-import { pbkdf2 } from '@noble/hashes/pbkdf2.js';
+import { pbkdf2Async } from '@noble/hashes/pbkdf2.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { decodeBase64, encodeBase64, randomBytes, toUtf8Bytes, toUtf8String } from 'ethers';
 import * as Keychain from 'react-native-keychain';
@@ -124,15 +124,18 @@ export function decryptString(payload: EncryptedValue, key: Uint8Array, aad: Uin
   return toUtf8String(plain);
 }
 
-function deriveKek(
+async function deriveKek(
   pin: string,
   pepper: Uint8Array,
   salt: Uint8Array,
   iterations: number,
-): Uint8Array {
-  return pbkdf2(sha256, toUtf8Bytes(pin), concatBytes(pepper, salt), {
+): Promise<Uint8Array> {
+  // Same PBKDF2-HMAC-SHA256 parameters and output as before, but yields to the
+  // UI thread between work windows so the lock screen stays responsive.
+  return pbkdf2Async(sha256, toUtf8Bytes(pin), concatBytes(pepper, salt), {
     c: iterations,
     dkLen: 32,
+    asyncTick: 16,
   });
 }
 
@@ -403,8 +406,9 @@ async function wrapDekWithPin(
 ): Promise<{ kdf: { salt: string; iterations: number }; wrappedDek: EncryptedValue }> {
   const pepper = randomBytes(32);
   const salt = randomBytes(16);
-  const kek = deriveKek(pin, pepper, salt, KDF_ITERATIONS);
+  const kek = await deriveKek(pin, pepper, salt, KDF_ITERATIONS);
   const wrappedDek = encryptString(encodeBase64(dek), kek, WRAP_AAD);
+  kek.fill(0);
   // The pepper lives in Android Keystore-encrypted storage. Without it, the PIN
   // hash in AsyncStorage cannot be attacked offline.
   await keychainSet(PEPPER_SERVICE, encodeBase64(pepper), false);
@@ -474,19 +478,22 @@ export async function unlockWithPin(pin: string): Promise<UnlockedVault> {
   if (meta.unlockMode !== 'pin' || !meta.kdf || !meta.wrappedDek) {
     throw new VaultError('INVALID_MODE', 'This wallet uses device authentication, not a PIN');
   }
-  const pepperB64 = await keychainGet(PEPPER_SERVICE, false, '');
   if (!isPinValid(pin)) {
     throw new VaultError('WRONG_PIN', 'Incorrect PIN');
   }
+  const pepperB64 = await keychainGet(PEPPER_SERVICE, false, '');
   let dek: Uint8Array;
+  let kek: Uint8Array | null = null;
   try {
     const pepper = decodeBase64(pepperB64);
     const salt = decodeBase64(meta.kdf.salt);
-    const kek = deriveKek(pin, pepper, salt, meta.kdf.iterations);
+    kek = await deriveKek(pin, pepper, salt, meta.kdf.iterations);
     const encodedDek = decryptString(meta.wrappedDek, kek, WRAP_AAD);
     dek = decodeBase64(encodedDek);
   } catch {
     throw new VaultError('WRONG_PIN', 'Incorrect PIN');
+  } finally {
+    kek?.fill(0);
   }
   const data = await decryptVaultData(dek);
   return { data, dek, meta };

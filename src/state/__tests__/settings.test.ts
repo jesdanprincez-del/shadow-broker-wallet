@@ -1,4 +1,13 @@
-import { cleanDismissedIncoming, cleanLogoUrls, cleanPrecisionOverrides, DEFAULT_SETTINGS, normalizeSettings } from '../SettingsContext';
+import {
+  cleanCustomTokens,
+  cleanDismissedIncoming,
+  cleanLogoUrls,
+  cleanPrecisionOverrides,
+  cleanTokenFlagMap,
+  DEFAULT_SETTINGS,
+  normalizeSettings,
+  resolveDisplayPrecision,
+} from '../SettingsContext';
 
 describe('appearance, logo and dashboard settings', () => {
   it('defaults to dark mode, automatic coin logos and the original designs', () => {
@@ -97,6 +106,80 @@ describe('display precision settings', () => {
     expect(normalizeSettings({ defaultPrecision: -1 }).defaultPrecision).toBeNull();
     expect(normalizeSettings({ defaultPrecision: 2.5 }).defaultPrecision).toBeNull();
     expect(normalizeSettings({ defaultPrecision: '8' as never }).defaultPrecision).toBeNull();
+  });
+
+  it('resolves the precision used by the dashboard from per-token overrides then the global default', () => {
+    const token = { chainId: 56 as const, address: '0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82', decimals: 18 };
+    const key = '56:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82';
+    expect(resolveDisplayPrecision(token, {}, null)).toBeNull();
+    expect(resolveDisplayPrecision(token, {}, 4)).toBe(4);
+    expect(resolveDisplayPrecision(token, { [key]: 8 }, 4)).toBe(8);
+    expect(resolveDisplayPrecision(token, { [key]: 255 }, null)).toBe(18);
+    expect(resolveDisplayPrecision({ ...token, decimals: 6 }, {}, 18)).toBe(6);
+  });
+
+  it('cleans persisted token flag maps without discarding valid entries', () => {
+    expect(
+      cleanTokenFlagMap({
+        '56:0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82': true,
+        '56:native': true,
+        '97:0xABCDEFabcdefABCDEFabcdefABCDEFabcdefABCD': true,
+        '56:0xdead': true,
+        '1:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82': true,
+        '56:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82': false,
+      }),
+    ).toEqual({
+      '56:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82': true,
+      '56:native': true,
+      '97:0xabcdefabcdefabcdefabcdefabcdefabcdefabcd': true,
+    });
+    expect(cleanTokenFlagMap(null)).toEqual({});
+    expect(cleanTokenFlagMap(['bad'] as never)).toEqual({});
+  });
+
+  it('cleans persisted custom-token structures and drops malformed entries safely', () => {
+    const valid = {
+      chainId: 56,
+      address: '0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82',
+      symbol: 'CAKE',
+      name: 'PancakeSwap Token',
+      decimals: 18,
+      color: '#1FC7D4',
+      curated: false,
+    };
+    const cleaned = cleanCustomTokens({
+      '56': [valid, { ...valid }, { ...valid, address: 'bad' }, { ...valid, chainId: 97 }],
+      '97': [{ ...valid, chainId: 97, address: '0x1111111111111111111111111111111111111111', symbol: 'T97' }],
+      '1': [valid],
+      bad: [valid],
+    });
+    expect(Object.keys(cleaned)).toEqual(['56', '97']);
+    expect(cleaned['56']).toHaveLength(1);
+    expect(cleaned['56'][0]).toMatchObject({ symbol: 'CAKE', chainId: 56, address: valid.address });
+    expect(cleaned['97'][0]).toMatchObject({ symbol: 'T97', chainId: 97 });
+    expect(cleanCustomTokens({ '56': 'not-an-array' })).toEqual({});
+  });
+
+  it('survives malformed persisted settings structures without losing defaults', () => {
+    const normalized = normalizeSettings({
+      showFiat: 'yes' as never,
+      defaultPrecision: null,
+      hidden: ['bad'] as never,
+      favorites: null as never,
+      customTokens: { '56': 'bad' } as never,
+      precisionOverrides: 'bad' as never,
+      logoUrls: [] as never,
+      dismissedIncoming: null as never,
+    });
+    expect(normalized.showFiat).toBe(true);
+    expect(normalized.hidden).toEqual({});
+    expect(normalized.favorites).toEqual({});
+    expect(normalized.customTokens).toEqual({});
+    expect(normalized.precisionOverrides).toEqual({});
+    expect(normalized.logoUrls).toEqual({});
+    expect(normalized.dismissedIncoming).toEqual({});
+    expect(normalized.network).toBe('mainnet');
+    expect(normalized.defaultPrecision).toBeNull();
   });
 
   it('keeps only valid per-token precision overrides and normalizes keys', () => {

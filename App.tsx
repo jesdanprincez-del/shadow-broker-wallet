@@ -39,15 +39,13 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SettingsProvider>
-        <TokenLogoProvider>
-          <ThemeProvider>
-            <ToastProvider>
-              <WalletProvider>
-                <Root />
-              </WalletProvider>
-            </ToastProvider>
-          </ThemeProvider>
-        </TokenLogoProvider>
+        <ThemeProvider>
+          <ToastProvider>
+            <WalletProvider>
+              <Root />
+            </WalletProvider>
+          </ToastProvider>
+        </ThemeProvider>
       </SettingsProvider>
     </SafeAreaProvider>
   );
@@ -98,7 +96,9 @@ function Root() {
       <NavigationProvider>
         <ActivityProvider>
           <ChainDataProvider>
-            <AppShell />
+            <TokenLogoProvider>
+              <AppShell />
+            </TokenLogoProvider>
           </ChainDataProvider>
         </ActivityProvider>
       </NavigationProvider>

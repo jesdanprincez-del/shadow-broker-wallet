@@ -13,7 +13,7 @@ import { NetworkBadge } from '../components/NetworkBadge';
 import { fonts, radius } from '../theme';
 import { keyOf } from '../core/tokens';
 import { validateLogoUrl } from '../core/logos';
-import { formatFiat, formatFiatPrecise, formatPrice, formatTokenAmount, parseDecimalPrecision } from '../core/precision';
+import { formatFiat, formatFiatPrecise, formatPrice, formatTokenBalance, parseDecimalPrecision } from '../core/precision';
 import { clampPrecision } from '../core/precision';
 import { shortAddress } from '../core/validation';
 
@@ -57,7 +57,7 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
   const isCustom = override != null;
   const isNative = override == null && globalDefault == null;
 
-  const formattedBalance = balance == null ? '—' : formatTokenAmount(balance, token.decimals, effective);
+  const formattedBalance = balance == null ? '—' : formatTokenBalance(balance, token.decimals, effective);
   const fiatValue = data.fiatValueOf(token);
   const priceUsd = data.pricesUsd[key];
   const priceMeta = data.priceInfoOf(token);
@@ -129,7 +129,7 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
   };
 
   const sampleRaw = 1234567890123456789n;
-  const sample = formatTokenAmount(sampleRaw, Math.max(token.decimals, 18), effective ?? token.decimals);
+  const sample = formatTokenBalance(sampleRaw, Math.max(token.decimals, 18), effective);
 
   return (
     <Screen scroll>
@@ -407,7 +407,7 @@ export function TokenDetailScreen({ params }: { params?: Record<string, unknown>
             {formattedBalance} {token.symbol}
           </Text>
           <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: colors.textMuted, marginTop: 4, lineHeight: 17 }}>
-            Your balance above is shown with {effectiveDisplay} of {token.decimals} decimals. Trailing zeros are hidden and values below the smallest displayed unit show as “&lt;0.01” instead of rounding up.
+            Your balance above is shown with {effectiveDisplay} of {token.decimals} decimals and applies on the dashboard too. Chosen decimals are padded with zeros; Native shows each token&apos;s full precision with trailing zeros trimmed. Values below the smallest displayed unit show as “&lt;0.01” instead of rounding up.
           </Text>
         </View>
 

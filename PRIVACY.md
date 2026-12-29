@@ -101,4 +101,4 @@ information from anyone.
 ## Changes
 
 Any change to this policy will be published in this repository with the app
-release. This policy applies to app version 1.6.0.
+release. This policy applies to app version 1.7.0.

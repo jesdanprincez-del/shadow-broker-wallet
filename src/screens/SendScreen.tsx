@@ -35,6 +35,7 @@ import {
   formatFiat,
   formatGwei,
   formatTokenAmount,
+  formatTokenBalance,
   rawToDecimalString,
   validateAmountInput,
 } from '../core/precision';
@@ -519,7 +520,7 @@ export function SendScreen({ params }: { params?: Record<string, unknown> }) {
   }
 
   /* ── Form step ───────────────────────────────────────────────────────── */
-  const formattedBalance = token && balance != null ? formatTokenAmount(balance, token.decimals, precisionFor(token)) : balance == null ? '—' : '';
+  const formattedBalance = token && balance != null ? formatTokenBalance(balance, token.decimals, precisionFor(token)) : balance == null ? '—' : '';
   const errorForAmount = amountText.trim() && amountCheck && !amountCheck.valid ? amountCheck.error ?? 'Invalid amount' : null;
 
   return (
@@ -717,7 +718,7 @@ export function SendScreen({ params }: { params?: Record<string, unknown> }) {
               </View>
               <View style={{ alignItems: 'flex-end' }}>
                 <Text style={{ fontFamily: fonts.semibold, fontSize: 13.5, color: bal != null && bal > 0n ? colors.text : colors.textMuted }}>
-                  {bal == null ? '—' : formatTokenAmount(bal, t.decimals, precisionFor(t))}
+                  {bal == null ? '—' : formatTokenBalance(bal, t.decimals, precisionFor(t))}
                 </Text>
                 {selected ? (
                   <Text style={{ fontFamily: fonts.medium, fontSize: 11, color: colors.accent, marginTop: 2 }}>Selected</Text>

@@ -392,14 +392,16 @@ export function ChainDataProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope, owner]);
 
-  // Re-fetch fiat prices when the setting changes without resetting balances.
+  // Re-fetch USD prices/on-chain prices only when a price setting or network
+  // changes. Currency changes only convert the already-loaded USD values, so
+  // they must not trigger another price/RPC scan.
   useEffect(() => {
     if (!owner) {
       return;
     }
     loadPrices(chain, tokensRef.current, requestSeq.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.showFiat, settings.showOnchainPrices, chain.chainId, settings.currency]);
+  }, [settings.showFiat, settings.showOnchainPrices, chain.chainId]);
 
   // Foreground polling.
   useEffect(() => {

@@ -24,6 +24,10 @@ import {
 } from '../vault';
 import { STORAGE_KEYS, readJson, removeKey, writeJson } from '../storage';
 
+// Async PBKDF2 deliberately yields between work windows; allow real 150k-iteration
+// derivations to finish on slow CI CPUs instead of failing the 5 s default.
+jest.setTimeout(30000);
+
 const storage = AsyncStorage as any;
 const keychain = Keychain as any;
 
